@@ -1,0 +1,24 @@
+{
+  "name": "ops-pulse-ai",
+  "version": "1.0.0",
+  "description": "Ứng dụng tổng hợp thông tin đa kênh (Zalo, Gmail, ERP), cảnh báo chậm trễ và đề xuất phương án xử lý bằng Gemini AI theo Ngày & Tuần.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test tests/api.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": [
+    "zalo",
+    "gmail",
+    "erp",
+    "gemini-ai",
+    "delay-alert",
+    "daily-report",
+    "weekly-report"
+  ],
+  "license": "MIT"
+}

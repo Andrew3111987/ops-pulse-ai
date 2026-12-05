@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpsPulse AI — Tổng hợp Zalo · Gmail · ERP & Cảnh báo Chậm trễ</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar no-print">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">OpsPulse AI</div>
+          <div class="brand-sub">Zalo · Gmail · ERP</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="main-nav">
+        <a href="#dashboard" class="nav-item active" data-route="dashboard">
+          <span class="nav-icon">📊</span>
+          <span>Tổng quan điều hành</span>
+        </a>
+        <a href="#alerts" class="nav-item" data-route="alerts">
+          <span class="nav-icon">🚨</span>
+          <span>Cảnh báo & Phương án</span>
+          <span class="nav-badge" id="nav-alert-count">0</span>
+        </a>
+        <a href="#feed" class="nav-item" data-route="feed">
+          <span class="nav-icon">💬</span>
+          <span>Luồng Zalo · Gmail · ERP</span>
+        </a>
+        <a href="#reports" class="nav-item" data-route="reports">
+          <span class="nav-icon">📑</span>
+          <span>Báo cáo Ngày & Tuần</span>
+        </a>
+        <a href="#chat" class="nav-item" data-route="chat">
+          <span class="nav-icon">🤖</span>
+          <span>Chat AI Cập nhật</span>
+        </a>
+        <a href="#integrations" class="nav-item" data-route="integrations">
+          <span class="nav-icon">🔌</span>
+          <span>Kết nối & Nhập dữ liệu</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="ai-pill" id="sidebar-ai-status">
+          <span class="dot"></span>
+          <span>Đang kiểm tra AI...</span>
+        </div>
+        <button class="btn btn-primary btn-block" id="btn-global-analyze" type="button">
+          ✨ Phân tích AI ngay
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-wrap">
+      <header class="topbar no-print">
+        <div class="topbar-left">
+          <h1 class="page-title" id="page-title">Tổng quan điều hành</h1>
+          <p class="page-subtitle" id="page-subtitle">Giám sát thông tin đa kênh & phát hiện chậm trễ tự động</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="channel-chips" id="topbar-channels">
+            <span class="chip chip-zalo">Zalo</span>
+            <span class="chip chip-gmail">Gmail</span>
+            <span class="chip chip-erp">ERP</span>
+          </div>
+          <button class="btn btn-outline btn-sm" id="btn-quick-report-daily" type="button">
+            📅 Báo cáo Ngày
+          </button>
+          <button class="btn btn-outline btn-sm" id="btn-quick-report-weekly" type="button">
+            📆 Báo cáo Tuần
+          </button>
+        </div>
+      </header>
+
+      <main class="content" id="view-root">
+        <div class="loading-box">Đang tải dữ liệu...</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div class="modal-backdrop hidden no-print" id="modal-backdrop">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="modal-title">Tiêu đề</h3>
+        <button class="icon-btn" id="modal-close" type="button" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Floating AI Chat Drawer (available on every screen) -->
+  <button class="chat-fab no-print" id="chat-drawer-toggle" type="button" title="Mở bảng Chat AI cập nhật số liệu">
+    🤖 Chat AI Cập nhật
+  </button>
+  <aside class="chat-drawer hidden no-print" id="chat-drawer" aria-label="Bảng Chat AI cập nhật số liệu">
+    <div class="chat-drawer-header">
+      <div>
+        <div style="font-weight:700;font-size:14.5px;">🤖 Trợ lý Chat AI Cập nhật Số liệu</div>
+        <div style="font-size:11.5px;color:#94a3b8;">Nhắn trực tiếp để thêm/sửa vướng mắc, tiến độ &amp; ERP</div>
+      </div>
+      <button class="icon-btn" id="chat-drawer-close" type="button" style="color:#e2e8f0;" aria-label="Đóng">✕</button>
+    </div>
+    <div class="chat-drawer-body" id="chat-drawer-mount"></div>
+  </aside>
+
+  <!-- Toast Container -->
+  <div class="toast-stack no-print" id="toast-stack"></div>
+
+  <script type="module" src="/js/app.js?v=8"></script>
+</body>
+</html>

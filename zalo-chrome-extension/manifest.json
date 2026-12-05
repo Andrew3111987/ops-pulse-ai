@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "OpsPulse AI — Đồng bộ Zalo & Alliance ERP",
+  "version": "1.2.0",
+  "description": "Đọc tin nhắn nhóm trên chat.zalo.me và bảng tiến độ/đơn hàng trên alliancevn.company, đẩy thẳng về OpsPulse AI để cảnh báo chậm trễ & đề xuất xử lý.",
+  "permissions": [
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://chat.zalo.me/*",
+    "https://alliancevn.company/*",
+    "https://*.alliancevn.company/*",
+    "http://alliancevn.company/*",
+    "http://*.alliancevn.company/*",
+    "https://*.onrender.com/*",
+    "http://127.0.0.1:3080/*",
+    "http://localhost:3080/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Đồng bộ Zalo & Alliance ERP vào OpsPulse AI",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://chat.zalo.me/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://alliancevn.company/*",
+        "https://*.alliancevn.company/*",
+        "http://alliancevn.company/*",
+        "http://*.alliancevn.company/*"
+      ],
+      "js": ["erp-content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

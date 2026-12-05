@@ -1,0 +1,7 @@
+node_modules/
+.env
+data/*.db
+data/*.db-wal
+data/*.db-shm
+opspulse_backup_*.json
+.DS_Store

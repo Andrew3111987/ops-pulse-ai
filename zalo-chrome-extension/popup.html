@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>OpsPulse AI — Đồng bộ Zalo & Alliance ERP</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 356px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      color: #0f172a;
+      background: #f8fafc;
+    }
+    .header {
+      background: #0f172a;
+      color: #fff;
+      padding: 13px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .title { font-size: 14.5px; font-weight: 700; }
+    .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+    .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.1);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+    .status-dot.ok .dot { background: #10b981; }
+    .status-dot.err .dot { background: #ef4444; }
+    .body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 11px; }
+    .box {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 11px 12px;
+    }
+    .label { font-size: 11.5px; font-weight: 600; color: #475569; margin-bottom: 4px; display: block; }
+    .source-title { font-size: 14px; font-weight: 700; color: #0068ff; }
+    .source-title.erp { color: #059669; }
+    .meta { font-size: 12px; color: #64748b; margin-top: 3px; line-height: 1.45; }
+    input, select {
+      width: 100%;
+      padding: 7px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-family: inherit;
+      background: #fff;
+    }
+    .btn {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .btn-primary { background: #1d4ed8; color: #fff; }
+    .btn-primary.erp { background: #059669; }
+    .btn-primary:hover:not(:disabled) { opacity: 0.92; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-outline { background: #fff; color: #0f172a; border-color: #cbd5e1; font-weight: 600; }
+    .btn-outline:hover { background: #f1f5f9; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .msg {
+      padding: 9px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      display: none;
+    }
+    .msg.show { display: block; }
+    .msg.ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+    .msg.err { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+    details summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #475569; }
+    .toggle-wrap { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+    .toggle-wrap input { width: auto; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title">OpsPulse Sync</div>
+      <div class="sub">Zalo Web &amp; Alliance ERP</div>
+    </div>
+    <div class="status-dot" id="server-status">
+      <span class="dot"></span>
+      <span id="server-status-text">Đang kiểm tra</span>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="box">
+      <div class="label" id="source-label">Trang đang mở trên tab hiện tại</div>
+      <div class="source-title" id="source-title">Đang kiểm tra...</div>
+      <div class="meta" id="source-meta">Mở chat.zalo.me hoặc alliancevn.company để đồng bộ</div>
+    </div>
+
+    <div class="box" id="project-box">
+      <label class="label" for="project-select">Gắn với Dự án (để gom báo cáo chuẩn xác)</label>
+      <select id="project-select">
+        <option value="">Tự nhận diện theo tên nhóm / dữ liệu bảng</option>
+        <option value="ODC Đồng Khởi (BRG)">ODC Đồng Khởi (BRG)</option>
+        <option value="WESTIN-MUR (26.074)">WESTIN-MUR (26.074)</option>
+        <option value="Sonasea Nha Trang (26036/26041)">Sonasea Nha Trang (26036/26041)</option>
+        <option value="Sonasea Nha Trang (Ballroom)">Sonasea Nha Trang (Ballroom)</option>
+        <option value="Sailing HL (DA23328)">Sailing HL (DA23328)</option>
+        <option value="Dự án SUNNY">Dự án SUNNY</option>
+        <option value="Nội bộ PTC / Ban QLDA">Nội bộ PTC / Ban QLDA</option>
+      </select>
+    </div>
+
+    <button class="btn btn-primary" id="btn-sync" type="button" disabled>
+      ⚡ Đồng bộ TẤT CẢ các nhóm Zalo
+    </button>
+
+    <button class="btn btn-outline hidden" id="btn-sync-single" type="button" disabled>
+      Chỉ đồng bộ nhóm đang mở này
+    </button>
+
+    <div class="msg" id="result-msg"></div>
+
+    <label class="box toggle-wrap hidden" id="zalo-watch-box">
+      <input type="checkbox" id="chk-auto-watch" />
+      <span><strong>Tự đồng bộ tin mới</strong> khi đang mở nhóm Zalo</span>
+    </label>
+
+    <details class="box">
+      <summary>⚙️ Cài đặt địa chỉ OpsPulse AI</summary>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+        <div>
+          <label class="label">OpsPulse Server URL</label>
+          <input id="inp-server" value="http://127.0.0.1:3080" />
+        </div>
+        <div>
+          <label class="label">Webhook / ERP Secret (nếu có đặt)</label>
+          <input id="inp-secret" type="password" placeholder="Để trống nếu không đặt" />
+        </div>
+        <button class="btn btn-outline" id="btn-save-cfg" type="button">Lưu cài đặt</button>
+      </div>
+    </details>
+
+    <div class="btn-row">
+      <button class="btn btn-outline" id="btn-open-zalo" type="button">💙 Mở Zalo Web</button>
+      <button class="btn btn-outline" id="btn-open-erp" type="button">📦 Mở Alliance ERP</button>
+    </div>
+
+    <button class="btn btn-outline" id="btn-open-app" type="button">
+      📊 Mở Dashboard OpsPulse AI
+    </button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

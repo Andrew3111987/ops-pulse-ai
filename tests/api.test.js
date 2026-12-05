@@ -1,0 +1,316 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createAppServer } = require('../server/index');
+
+let server;
+let baseUrl;
+
+test.before(async () => {
+  const app = createAppServer({ dbPath: ':memory:', disableScheduler: true });
+  server = app.server;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+test.after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+async function api(path, options = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, json, text, headers: res.headers };
+}
+
+test('GET /api/dashboard returns clean KPIs and 7-day trend structure', async () => {
+  const res = await api('/api/dashboard');
+  assert.equal(res.status, 200);
+  assert.equal(typeof res.json.kpis.total_messages, 'number');
+  assert.equal(typeof res.json.kpis.open_alerts, 'number');
+  assert.equal(res.json.trend_7d.length, 7);
+  assert.equal(typeof res.json.by_channel.zalo, 'number');
+  assert.equal(typeof res.json.by_channel.gmail, 'number');
+  assert.equal(typeof res.json.by_channel.erp, 'number');
+});
+
+test('POST /api/webhooks/zalo ingests live Zalo OA payload and auto-detects delay alert with action plans', async () => {
+  const zaloPayload = {
+    app_id: '99999',
+    event_name: 'user_send_text',
+    timestamp: String(Date.now()),
+    sender: { id: 'u_123', display_name: 'Đỗ Văn Khoa (Giám sát)' },
+    group_name: 'Nhóm Zalo - Gói Thầu Cơ Điện',
+    project_name: 'Metro Plaza',
+    message: {
+      msg_id: 'msg_zalo_test_001',
+      text: 'Cảnh báo gấp: Chậm giao lô cáp điện ngầm 5 ngày do kẹt hải quan, có nguy cơ dừng thi công tầng hầm B2!',
+    },
+  };
+
+  const res = await api('/api/webhooks/zalo', {
+    method: 'POST',
+    body: JSON.stringify(zaloPayload),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.ok, true);
+  assert.equal(res.json.inserted, true);
+  assert.ok(res.json.analysis.alerts_created >= 1);
+
+  // Verify alert exists with 0 auto-generated action plans (plans are strictly on-demand!)
+  const alertsRes = await api('/api/alerts');
+  const found = alertsRes.json.items.find((a) => a.project_name === 'Metro Plaza');
+  assert.ok(found, 'Expected alert for Metro Plaza');
+  assert.equal(found.severity, 'critical');
+  assert.equal(found.delay_days, 5);
+  assert.equal(found.action_plans.length, 0, 'Action plans must stay hidden/empty until user runs AI');
+
+  // Now explicitly run AI to generate action plans on demand
+  const genRes = await api(`/api/alerts/${found.id}/generate-plans`, { method: 'POST', body: '{}' });
+  assert.equal(genRes.status, 200);
+  assert.ok(genRes.json.plans.length >= 1, 'Expected AI-generated plans after explicit trigger');
+
+  // Approve first plan and confirm alert moves to in_progress
+  const planId = genRes.json.plans[0].id;
+  const patchPlan = await api(`/api/plans/${planId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'approved' }),
+  });
+  assert.equal(patchPlan.status, 200);
+  assert.equal(patchPlan.json.item.status, 'approved');
+});
+
+test('POST /api/integrations/erp/import parses Vietnamese CSV, calculates delay days, and flags ERP alerts', async () => {
+  const csv = [
+    'Mã,Hạng mục,Dự án,Phòng ban,Phụ trách,Hạn hoàn thành,Tiến độ %,Trạng thái,Tác động chi phí,Ghi chú',
+    'ERP-901,Lắp đặt máy phát điện dự phòng 1000kVA,Metro Plaza,Cơ điện,Lê Minh,2020-01-10,50,Chậm tiến độ,Phát sinh 60 triệu,Thiếu phụ kiện chống rung',
+    'ERP-902,Sơn nước hoàn thiện hành lang,Metro Plaza,Hoàn thiện,An Bình,2030-12-31,80,Đúng tiến độ,Trong ngân sách,Bình thường',
+  ].join('\n');
+
+  const res = await api('/api/integrations/erp/import', {
+    method: 'POST',
+    body: JSON.stringify({ filename: 'tien_do.csv', contentText: csv }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.ingested, 2);
+  assert.equal(res.json.delayedCount, 1);
+
+  const erpRes = await api('/api/erp/items');
+  const delayedItem = erpRes.json.items.find((i) => i.code === 'ERP-901');
+  assert.ok(delayedItem);
+  assert.equal(delayedItem.status, 'delayed');
+  assert.ok(delayedItem.delay_days > 0);
+});
+
+test('POST /api/reports/generate creates Daily and Weekly reports and exports MD + CSV', async () => {
+  const daily = await api('/api/reports/generate', {
+    method: 'POST',
+    body: JSON.stringify({ report_type: 'daily' }),
+  });
+  assert.equal(daily.status, 201);
+  assert.equal(daily.json.item.report_type, 'daily');
+  assert.ok(daily.json.item.executive_summary.length > 20);
+  assert.ok(daily.json.item.markdown_content.includes('# Báo cáo'));
+
+  const weekly = await api('/api/reports/generate', {
+    method: 'POST',
+    body: JSON.stringify({ report_type: 'weekly' }),
+  });
+  assert.equal(weekly.status, 201);
+  assert.equal(weekly.json.item.report_type, 'weekly');
+  assert.notEqual(weekly.json.item.period_start, weekly.json.item.period_end);
+
+  const mdExport = await api(`/api/reports/${weekly.json.item.id}/export?format=md`);
+  assert.equal(mdExport.status, 200);
+  assert.ok(mdExport.text.includes('Phương án đề xuất xử lý ưu tiên'));
+
+  const csvRawRes = await fetch(`${baseUrl}/api/reports/${weekly.json.item.id}/export?format=csv`);
+  assert.equal(csvRawRes.status, 200);
+  const csvBytes = new Uint8Array(await csvRawRes.arrayBuffer());
+  assert.deepEqual(Array.from(csvBytes.slice(0, 3)), [0xef, 0xbb, 0xbf]);
+  const csvText = new TextDecoder('utf-8').decode(csvBytes);
+  assert.ok(csvText.includes('Hạng mục chậm trễ'));
+});
+
+test('GET / serves the HTML frontend shell cleanly', async () => {
+  const res = await api('/');
+  assert.equal(res.status, 200);
+  assert.ok(res.text.includes('OpsPulse AI'));
+});
+
+test('POST /api/integrations/zalo/batch handles Chrome Extension messages, deduplication, and Bulk Paste', async () => {
+  const extRes = await api('/api/integrations/zalo/batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      source: 'chrome_extension',
+      group_name: 'Nhóm BCH ODC Đồng Khởi',
+      messages: [
+        {
+          sender: 'Phan Minh Trung',
+          time_text: '09:15',
+          content: 'Vải bọc ghế cho 13 hạng mục nhà máy BMD chậm giao 4 ngày, cần xử lý gấp!',
+        },
+        {
+          sender: 'Lại Thị Thu',
+          time_text: '09:20',
+          content: 'Em đã gọi NCC xác nhận giao đợt 1 chiều nay.',
+        },
+      ],
+    }),
+  });
+  assert.equal(extRes.status, 200);
+  assert.equal(extRes.headers.get('access-control-allow-origin'), '*');
+  assert.equal(extRes.json.ingested, 2);
+  assert.equal(extRes.json.project_name, 'ODC Đồng Khởi (BRG)');
+
+  // Re-sending identical batch must deduplicate cleanly
+  const dupRes = await api('/api/integrations/zalo/batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      source: 'chrome_extension',
+      group_name: 'Nhóm BCH ODC Đồng Khởi',
+      messages: [
+        {
+          sender: 'Phan Minh Trung',
+          time_text: '09:15',
+          content: 'Vải bọc ghế cho 13 hạng mục nhà máy BMD chậm giao 4 ngày, cần xử lý gấp!',
+        },
+      ],
+    }),
+  });
+  assert.equal(dupRes.status, 200);
+  assert.equal(dupRes.json.ingested, 0);
+  assert.equal(dupRes.json.skipped_duplicates, 1);
+
+  // Bulk Paste transcript parsing
+  const pasteRes = await api('/api/integrations/zalo/batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      source: 'bulk_paste',
+      group_name: 'Nhóm WESTIN-MUR 26.074',
+      raw_text: '[10:05] Lại Thị Thu: Mẫu thảm DPA bị chậm 3 ngày so với hẹn.\n[10:08] Đào Lan Anh: Em đang thúc bên DPA gửi mẫu trong hôm nay.',
+    }),
+  });
+  assert.equal(pasteRes.status, 200);
+  assert.equal(pasteRes.json.ingested, 2);
+  assert.equal(pasteRes.json.project_name, 'WESTIN-MUR (26.074)');
+});
+
+test('POST /api/integrations/erp/browser-sync ingests table rows scraped from alliancevn.company', async () => {
+  const res = await api('/api/integrations/erp/browser-sync', {
+    method: 'POST',
+    body: JSON.stringify({
+      source_url: 'https://alliancevn.company/projects/odc/orders',
+      page_title: 'Đơn hàng sản xuất ODC Đồng Khởi',
+      rows: [
+        {
+          'Mã đơn': 'PO26-3117',
+          'Nội dung': 'Giao 13 hạng mục đồ gỗ & vải nhà máy BMD',
+          'Người phụ trách': 'Phan Minh Trung',
+          'Ngày giao': '2026-11-20',
+          'Tiến độ': '40%',
+          'Trạng thái': 'Chậm tiến độ',
+        },
+        {
+          'Mã đơn': 'PO26-3118',
+          'Nội dung': 'Cấp gạch bổ sung Sonasea Bungalow',
+          'Người phụ trách': 'Nguyễn Thanh Tâm',
+          'Ngày giao': '2027-01-15',
+          'Tiến độ': '85%',
+          'Trạng thái': 'Đúng tiến độ',
+        },
+      ],
+    }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.ok, true);
+  assert.equal(res.json.ingested, 2);
+  assert.equal(res.json.delayedCount, 1);
+  assert.ok((res.json.analysis.alerts_created + (res.json.analysis.alerts_merged || 0)) >= 1);
+});
+
+test('Cross-channel reconciliation merges matching Gmail & Zalo signals into one unified issue', async () => {
+  await api('/api/messages', {
+    method: 'POST',
+    body: JSON.stringify({
+      channel: 'gmail',
+      sender: 'loanttk@bmdfurniture.com',
+      project_name: 'ODC Đồng Khởi (BRG)',
+      subject: 'ODC_CHẬM TRỄ TIẾN ĐỘ SẢN XUẤT VÀ GIAO HÀNG 22 NGÀY (LẦN 3)',
+      content: 'Nhà máy BMD mới nhận đủ vải 1/14 hạng mục, 13 hạng mục còn lại chưa đủ vải sản xuất.',
+      auto_analyze: true,
+    }),
+  });
+
+  await api('/api/integrations/zalo/batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      source: 'chrome_extension',
+      group_name: 'Nhóm BCH ODC Đồng Khởi',
+      messages: [
+        {
+          sender: 'Phan Minh Trung',
+          time_text: '14:10',
+          content: 'Cập nhật thực tế: Nhà máy BMD vẫn đang chờ vải cho 13 hạng mục, cần thúc NCC vải giao ngay trong chiều nay!',
+        },
+      ],
+    }),
+  });
+
+  const alertsRes = await api('/api/alerts?category=' + encodeURIComponent('Nhà máy'));
+  const bmdAlert = alertsRes.json.items.find((a) => a.project_name === 'ODC Đồng Khởi (BRG)' && /BMD|22 ngày/i.test(`${a.title} ${a.root_cause}`));
+  assert.ok(bmdAlert, 'Expected unified BMD issue in Nhà máy category');
+  assert.ok(bmdAlert.source_channels.includes('gmail'), 'Expected gmail channel linked');
+  assert.ok(bmdAlert.source_channels.includes('zalo'), 'Expected zalo channel linked');
+  assert.ok(bmdAlert.channel_evidence.gmail?.length >= 1, 'Expected gmail evidence');
+  assert.ok(bmdAlert.channel_evidence.zalo?.length >= 1, 'Expected zalo evidence');
+});
+
+test('POST /api/chat/send creates issues, updates live alert numbers & ERP progress via Vietnamese chat', async () => {
+  const addRes = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({
+      message: 'Thêm vướng mắc dự án WESTIN-MUR: Nhà cung cấp gạch CT-01 thiếu 20m2, chậm 3 ngày, mức Nghiêm trọng, phụ trách chị Thu',
+    }),
+  });
+  assert.equal(addRes.status, 200);
+  assert.equal(addRes.json.mutated, true);
+  const createdAction = addRes.json.message.actions.find((a) => a.type === 'create_alert' && a.ok);
+  assert.ok(createdAction && createdAction.alert_id);
+
+  // Update the newly created alert via #ID in chat
+  const updRes = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({
+      message: `Cập nhật #${createdAction.alert_id} giảm trễ còn 1 ngày, đang xử lý`,
+    }),
+  });
+  assert.equal(updRes.status, 200);
+  assert.equal(updRes.json.mutated, true);
+
+  const alertsAfter = await api('/api/alerts');
+  const updated = alertsAfter.json.items.find((a) => a.id === createdAction.alert_id);
+  assert.equal(updated.delay_days, 1);
+  assert.equal(updated.status, 'in_progress');
+
+  // Update ERP progress via chat
+  const erpChat = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({
+      message: 'Cập nhật ERP dự án ODC Đồng Khởi mã PO26-3117 tiến độ 90%, đúng tiến độ',
+    }),
+  });
+  assert.equal(erpChat.status, 200);
+  assert.equal(erpChat.json.mutated, true);
+
+  const hist = await api('/api/chat/history');
+  assert.equal(hist.status, 200);
+  assert.ok(hist.json.items.length >= 6);
+});
