@@ -549,7 +549,7 @@ Trả về DUY NHẤT JSON:
     if (!res.ok) {
       const t = await res.text().catch(() => '');
       lastErr = new Error(`Gemini (${m}) lỗi ${res.status}: ${t.slice(0, 180)}`);
-      if (res.status === 404 || res.status === 400) continue;
+      if (res.status === 404 || res.status === 400 || res.status === 429) continue;
       throw lastErr;
     }
     const data = await res.json();

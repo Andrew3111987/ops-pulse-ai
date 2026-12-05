@@ -14,9 +14,10 @@ const ISSUE_CATEGORIES = [
 
 const GEMINI_FALLBACK_MODELS = [
   'gemini-3.5-flash',
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3.8-flash',
 ];
 
 async function callGeminiJson(db, systemPrompt, userPrompt) {
@@ -45,8 +46,8 @@ async function callGeminiJson(db, systemPrompt, userPrompt) {
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       lastErr = new Error(`Gemini (${model}) lỗi ${res.status}: ${errText.slice(0, 220)}`);
-      // Retry next candidate model on 404 / model-not-found / unsupported
-      if (res.status === 404 || res.status === 400) continue;
+      // Retry next candidate model on 404 / 400 / 429 (free-tier quota exceeded on a specific model)
+      if (res.status === 404 || res.status === 400 || res.status === 429) continue;
       throw lastErr;
     }
 

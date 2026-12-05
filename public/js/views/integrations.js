@@ -28,10 +28,11 @@ export async function renderIntegrations(container, ctx) {
           <div class="form-field">
             <label class="form-label">Model Gemini</label>
             <select class="select" name="gemini_model">
-              <option value="gemini-3.5-flash" ${(s.gemini_model || 'gemini-3.5-flash') === 'gemini-3.5-flash' ? 'selected' : ''}>gemini-3.5-flash (AI Flash 3.5 — Mặc định)</option>
-              <option value="gemini-3.5-flash-lite" ${s.gemini_model === 'gemini-3.5-flash-lite' ? 'selected' : ''}>gemini-3.5-flash-lite (AI Flash 3.5 Lite — Siêu nhanh)</option>
+              <option value="gemini-3.5-flash" ${(s.gemini_model || 'gemini-3.5-flash') === 'gemini-3.5-flash' ? 'selected' : ''}>gemini-3.5-flash (AI Flash 3.5)</option>
+              <option value="gemini-3.5-flash-lite" ${s.gemini_model === 'gemini-3.5-flash-lite' ? 'selected' : ''}>gemini-3.5-flash-lite (AI Flash 3.5 Lite)</option>
+              <option value="gemini-2.5-flash" ${s.gemini_model === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash (Khuyên dùng cho Free Key)</option>
+              <option value="gemini-2.5-flash-lite" ${s.gemini_model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>gemini-2.5-flash-lite (Siêu nhẹ · Free Key)</option>
               <option value="gemini-3.8-flash" ${s.gemini_model === 'gemini-3.8-flash' ? 'selected' : ''}>gemini-3.8-flash (Flash thế hệ mới)</option>
-              <option value="gemini-2.5-flash" ${s.gemini_model === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash</option>
               <option value="gemini-2.5-pro" ${s.gemini_model === 'gemini-2.5-pro' ? 'selected' : ''}>gemini-2.5-pro (Phân tích chuyên sâu)</option>
             </select>
           </div>
