@@ -6,6 +6,7 @@ const {
   ISSUE_CATEGORIES,
   classifyIssueCategories,
   generatePlansForAlert,
+  reconcileAllChannels,
 } = require('./ai-engine');
 const { generateReport } = require('./report-service');
 
@@ -29,26 +30,36 @@ function inferProject(text, fallback = 'Chung') {
   return fallback;
 }
 
+function extractAllIds(text) {
+  const matches = Array.from(String(text || '').matchAll(/(?:#|id\s*|mục\s*|số\s*)(\d{1,5})\b/gi));
+  return Array.from(new Set(matches.map((m) => Number(m[1]))));
+}
+
 function findBestAlertByQuery(db, queryText, explicitId) {
   if (explicitId) {
     const byId = db.prepare('SELECT * FROM alerts WHERE id = ?').get(Number(explicitId));
     if (byId) return byId;
   }
-  const all = db.prepare('SELECT * FROM alerts ORDER BY id DESC LIMIT 60').all();
+  const all = db.prepare('SELECT * FROM alerts ORDER BY id DESC LIMIT 80').all();
   if (!all.length) return null;
 
-  // Check explicit "#41" or "ID 41" or "mục 41"
-  const idMatch = String(queryText || '').match(/(?:#|id\s*|mục\s*|số\s*)(\d{1,5})\b/i);
-  if (idMatch) {
-    const exact = all.find((a) => a.id === Number(idMatch[1]));
+  const ids = extractAllIds(queryText);
+  if (ids.length) {
+    const exact = all.find((a) => a.id === ids[0]);
     if (exact) return exact;
   }
 
   const qNorm = normalizeAscii(queryText);
+  const stopWords = new Set([
+    'cap', 'nhat', 'sua', 'doi', 'muc', 'cho', 'nay', 'thanh', 'sang', 'da', 'xu', 'ly', 'du', 'an',
+    'tien', 'do', 'ngay', 'cham', 'tre', 'them', 'moi', 'phu', 'trach', 'vuong', 'mac', 'chuyen',
+    'giao', 'dong', 'xong', 'hoan', 'tat', 'xoa', 'gop', 'tieu', 'de', 'noi', 'dung', 'nhom', 'muc',
+    'cua', 'ten', 'tat', 'ca', 'cac', 'vao', 'hay', 'giup', 'toi',
+  ]);
   const qTokens = qNorm
     .replace(/[^a-z0-9]+/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !['cap', 'nhat', 'sua', 'muc', 'cho', 'nay', 'thanh', 'sang', 'da', 'xu', 'ly', 'du', 'an', 'tien', 'do', 'ngay', 'cham', 'tre', 'them', 'moi', 'phu', 'trach', 'vuong', 'mac', 'chuyen', 'giao', 'dong', 'xong', 'hoan', 'tat'].includes(w));
+    .filter((w) => w.length >= 2 && !stopWords.has(w));
 
   let best = null;
   let bestScore = 0;
@@ -67,7 +78,8 @@ function findBestAlertByQuery(db, queryText, explicitId) {
 }
 
 /**
- * Execute validated structured actions against SQLite and return human-readable receipts.
+ * Execute validated structured app-editing actions against SQLite
+ * and return transparent receipts with navigation targets.
  */
 async function executeChatActions(db, actions = []) {
   const executed = [];
@@ -80,14 +92,17 @@ async function executeChatActions(db, actions = []) {
         const title = String(act.title || '').trim();
         if (!title) continue;
         const project = String(act.project_name || inferProject(`${title} ${act.root_cause || ''}`)).trim();
-        const cats = Array.isArray(act.categories) && act.categories.length
-          ? act.categories.filter((c) => ISSUE_CATEGORIES.includes(c))
-          : classifyIssueCategories(`${title} ${act.root_cause || ''}`);
+        const cats =
+          Array.isArray(act.categories) && act.categories.length
+            ? act.categories.filter((c) => ISSUE_CATEGORIES.includes(c))
+            : classifyIssueCategories(`${title} ${act.root_cause || ''}`);
         const primaryCat = ISSUE_CATEGORIES.includes(act.category) ? act.category : cats[0] || 'Tiến độ';
         if (!cats.includes(primaryCat)) cats.unshift(primaryCat);
         const sev = ['critical', 'high', 'medium', 'low'].includes(act.severity) ? act.severity : 'high';
         const delayDays = Math.max(0, Number(act.delay_days || 0));
-        const fp = 'chat_' + crypto.createHash('sha1').update(`${project}|${title}|${Date.now()}`).digest('hex').slice(0, 14);
+        const fp =
+          'chat_' +
+          crypto.createHash('sha1').update(`${project}|${title}|${Date.now()}`).digest('hex').slice(0, 14);
         const nowIso = new Date().toISOString().slice(0, 19);
 
         const info = db
@@ -119,20 +134,23 @@ async function executeChatActions(db, actions = []) {
         executed.push({
           type: 'create_alert',
           ok: true,
+          route: '#alerts',
           alert_id: Number(info.lastInsertRowid),
           summary: `Đã thêm vướng mắc #${info.lastInsertRowid}: "${title}" (${project} · ${primaryCat}${delayDays ? ` · trễ ${delayDays} ngày` : ''})`,
         });
       } else if (act.type === 'update_alert') {
-        const target = findBestAlertByQuery(db, act.search_query || act.title || '', act.alert_id);
+        const target = findBestAlertByQuery(db, act.search_query || act.title_match || '', act.alert_id);
         if (!target) {
           executed.push({
             type: 'update_alert',
             ok: false,
-            summary: `Không tìm thấy vướng mắc khớp "${act.search_query || act.alert_id || ''}" để cập nhật.`,
+            summary: `Không tìm thấy vướng mắc khớp "${act.search_query || act.alert_id || ''}" để điều chỉnh.`,
           });
           continue;
         }
 
+        const nextTitle = act.title ? String(act.title).trim() : target.title;
+        const nextProject = act.project_name ? String(act.project_name).trim() : target.project_name;
         const nextStatus = ['open', 'in_progress', 'resolved', 'dismissed'].includes(act.status)
           ? act.status
           : target.status;
@@ -143,31 +161,164 @@ async function executeChatActions(db, actions = []) {
           act.delay_days !== undefined && act.delay_days !== null && Number.isFinite(Number(act.delay_days))
             ? Math.max(0, Number(act.delay_days))
             : target.delay_days;
-        const nextOwner = act.owner ? String(act.owner).trim() : target.owner;
+        const nextDeadline = act.deadline !== undefined ? String(act.deadline).trim() : target.deadline;
+        const nextOwner = act.owner !== undefined && act.owner !== null && String(act.owner).trim() !== ''
+          ? String(act.owner).trim()
+          : target.owner;
         const nextCategory = ISSUE_CATEGORIES.includes(act.category) ? act.category : target.category;
-        const nextRootCause = act.note
-          ? `${target.root_cause ? target.root_cause + ' | ' : ''}[Cập nhật ${dateOffset(0)}]: ${String(act.note).trim()}`
-          : target.root_cause;
+
+        let nextCats = [];
+        try { nextCats = JSON.parse(target.categories_json || '[]'); } catch {}
+        if (Array.isArray(act.categories) && act.categories.length) {
+          nextCats = act.categories.filter((c) => ISSUE_CATEGORIES.includes(c));
+        }
+        if (ISSUE_CATEGORIES.includes(nextCategory) && !nextCats.includes(nextCategory)) {
+          nextCats.unshift(nextCategory);
+        }
+
+        let nextRootCause = target.root_cause;
+        if (act.root_cause) {
+          nextRootCause = String(act.root_cause).trim();
+        } else if (act.note) {
+          nextRootCause = `${target.root_cause ? target.root_cause + ' | ' : ''}[Cập nhật ${dateOffset(0)}]: ${String(act.note).trim()}`;
+        }
+        const nextImpact = act.impact ? String(act.impact).trim() : target.impact;
         const resolvedAt = nextStatus === 'resolved' ? new Date().toISOString().slice(0, 19) : target.resolved_at;
 
         db.prepare(`
           UPDATE alerts
-          SET status = ?, severity = ?, delay_days = ?, owner = ?, category = ?, root_cause = ?, resolved_at = ?
+          SET title = ?, project_name = ?, status = ?, severity = ?, delay_days = ?, deadline = ?,
+              owner = ?, category = ?, categories_json = ?, root_cause = ?, impact = ?, resolved_at = ?
           WHERE id = ?
-        `).run(nextStatus, nextSev, nextDelay, nextOwner, nextCategory, nextRootCause, resolvedAt, target.id);
+        `).run(
+          nextTitle,
+          nextProject,
+          nextStatus,
+          nextSev,
+          nextDelay,
+          nextDeadline,
+          nextOwner,
+          nextCategory,
+          JSON.stringify(nextCats),
+          nextRootCause,
+          nextImpact,
+          resolvedAt,
+          target.id
+        );
 
         const changes = [];
+        if (nextTitle !== target.title) changes.push(`tiêu đề → "${nextTitle.slice(0, 50)}"`);
+        if (nextProject !== target.project_name) changes.push(`dự án → ${nextProject}`);
+        if (nextCategory !== target.category) changes.push(`nhóm → ${nextCategory}`);
         if (nextStatus !== target.status) changes.push(`trạng thái → ${nextStatus}`);
         if (nextDelay !== target.delay_days) changes.push(`trễ → ${nextDelay} ngày`);
         if (nextSev !== target.severity) changes.push(`mức độ → ${nextSev}`);
         if (nextOwner !== target.owner) changes.push(`phụ trách → ${nextOwner}`);
-        if (act.note) changes.push(`ghi chú mới`);
+        if (act.root_cause) changes.push('cập nhật nội dung vướng mắc');
+        else if (act.note) changes.push('bổ sung ghi chú mới');
+        if (act.impact) changes.push('cập nhật tác động');
 
         executed.push({
           type: 'update_alert',
           ok: true,
+          route: '#alerts',
           alert_id: target.id,
-          summary: `Đã cập nhật vướng mắc #${target.id} ("${target.title.slice(0, 60)}"): ${changes.join(', ') || 'đã lưu thay đổi'}`,
+          summary: `Đã điều chỉnh vướng mắc #${target.id}: ${changes.join(', ') || 'đã lưu thay đổi'}`,
+        });
+      } else if (act.type === 'delete_alert') {
+        const target = findBestAlertByQuery(db, act.search_query || '', act.alert_id);
+        if (!target) {
+          executed.push({
+            type: 'delete_alert',
+            ok: false,
+            summary: `Không tìm thấy vướng mắc "${act.alert_id || act.search_query || ''}" để xóa.`,
+          });
+          continue;
+        }
+        db.prepare('DELETE FROM alerts WHERE id = ?').run(target.id);
+        executed.push({
+          type: 'delete_alert',
+          ok: true,
+          route: '#alerts',
+          summary: `Đã xóa vướng mắc #${target.id} ("${target.title.slice(0, 60)}") khỏi danh sách.`,
+        });
+      } else if (act.type === 'merge_alerts') {
+        const keep = findBestAlertByQuery(db, '', act.keep_id);
+        const drop = findBestAlertByQuery(db, '', act.merge_id);
+        if (!keep || !drop || keep.id === drop.id) {
+          executed.push({
+            type: 'merge_alerts',
+            ok: false,
+            summary: 'Cần cung cấp 2 mã #ID vướng mắc hợp lệ khác nhau để gộp (VD: "Gộp #47 và #48").',
+          });
+          continue;
+        }
+        const mergeJsonArr = (a, b) => {
+          let x = [], y = [];
+          try { x = JSON.parse(a || '[]'); } catch {}
+          try { y = JSON.parse(b || '[]'); } catch {}
+          return JSON.stringify(Array.from(new Set([...x, ...y])));
+        };
+        let evA = {}, evB = {};
+        try { evA = JSON.parse(keep.channel_evidence_json || '{}'); } catch {}
+        try { evB = JSON.parse(drop.channel_evidence_json || '{}'); } catch {}
+        for (const ch of Object.keys(evB)) {
+          evA[ch] = [...(evA[ch] || []), ...(evB[ch] || [])].slice(0, 6);
+        }
+
+        const mergedRoot =
+          keep.root_cause && drop.root_cause && !keep.root_cause.includes(drop.root_cause.slice(0, 30))
+            ? `${keep.root_cause} | ${drop.root_cause}`
+            : keep.root_cause || drop.root_cause;
+
+        db.prepare(`
+          UPDATE alerts
+          SET title = ?,
+              project_name = ?,
+              categories_json = ?,
+              source_channels = ?,
+              source_refs = ?,
+              channel_evidence_json = ?,
+              delay_days = ?,
+              root_cause = ?
+          WHERE id = ?
+        `).run(
+          act.new_title ? String(act.new_title).trim() : keep.title,
+          act.project_name
+            ? String(act.project_name).trim()
+            : keep.project_name === 'Chung'
+              ? drop.project_name
+              : keep.project_name,
+          mergeJsonArr(keep.categories_json, drop.categories_json),
+          mergeJsonArr(keep.source_channels, drop.source_channels),
+          mergeJsonArr(keep.source_refs, drop.source_refs),
+          JSON.stringify(evA),
+          Math.max(Number(keep.delay_days || 0), Number(drop.delay_days || 0)),
+          mergedRoot.slice(0, 600),
+          keep.id
+        );
+        db.prepare('UPDATE action_plans SET alert_id = ? WHERE alert_id = ?').run(keep.id, drop.id);
+        db.prepare('DELETE FROM alerts WHERE id = ?').run(drop.id);
+
+        executed.push({
+          type: 'merge_alerts',
+          ok: true,
+          route: '#alerts',
+          alert_id: keep.id,
+          summary: `Đã gộp #${drop.id} vào #${keep.id} thành 1 đầu mục vướng mắc thống nhất.`,
+        });
+      } else if (act.type === 'rename_project') {
+        const fromName = String(act.from_project || '').trim();
+        const toName = String(act.to_project || '').trim();
+        if (!fromName || !toName) continue;
+        const r1 = db.prepare('UPDATE alerts SET project_name = ? WHERE LOWER(project_name) = LOWER(?)').run(toName, fromName);
+        const r2 = db.prepare('UPDATE messages SET project_name = ? WHERE LOWER(project_name) = LOWER(?)').run(toName, fromName);
+        const r3 = db.prepare('UPDATE erp_items SET project_name = ? WHERE LOWER(project_name) = LOWER(?)').run(toName, fromName);
+        executed.push({
+          type: 'rename_project',
+          ok: true,
+          route: '#alerts',
+          summary: `Đã đổi tên dự án "${fromName}" → "${toName}" (${r1.changes} vướng mắc, ${r2.changes} tin nhắn, ${r3.changes} mục ERP).`,
         });
       } else if (act.type === 'upsert_erp_item') {
         const code =
@@ -176,7 +327,9 @@ async function executeChatActions(db, actions = []) {
         const existing = db.prepare('SELECT * FROM erp_items WHERE code = ?').get(code);
 
         const title = String(act.title || existing?.title || `Hạng mục ${code}`).trim();
-        const project = String(act.project_name || existing?.project_name || inferProject(`${title} ${act.notes || ''}`)).trim();
+        const project = String(
+          act.project_name || existing?.project_name || inferProject(`${title} ${act.notes || ''}`)
+        ).trim();
         const owner = String(act.owner ?? existing?.owner ?? '').trim();
         const plannedEnd = String(act.planned_end_date ?? existing?.planned_end_date ?? '').trim();
         const progressPct =
@@ -228,8 +381,26 @@ async function executeChatActions(db, actions = []) {
         executed.push({
           type: 'upsert_erp_item',
           ok: true,
+          route: '#feed',
           code,
           summary: `Đã cập nhật ERP ${code} ("${title}"): tiến độ ${progressPct}%, trạng thái ${status}${delayDays ? `, trễ ${delayDays} ngày` : ''}`,
+        });
+      } else if (act.type === 'delete_erp_item') {
+        const code = String(act.code || '').trim().toUpperCase();
+        const info = db.prepare('DELETE FROM erp_items WHERE UPPER(code) = ?').run(code);
+        executed.push({
+          type: 'delete_erp_item',
+          ok: info.changes > 0,
+          route: '#feed',
+          summary: info.changes > 0 ? `Đã xóa hạng mục ERP mã ${code}.` : `Không tìm thấy hạng mục ERP mã ${code}.`,
+        });
+      } else if (act.type === 'reconcile_channels') {
+        const rec = await reconcileAllChannels(db);
+        executed.push({
+          type: 'reconcile_channels',
+          ok: true,
+          route: '#alerts',
+          summary: `Đã đối chiếu lại toàn bộ Gmail ↔ Zalo ↔ ERP (${rec.analyzed_messages} tín hiệu, ${rec.alerts_created} vướng mắc, gộp ${rec.alerts_merged || 0} tín hiệu trùng).`,
         });
       } else if (act.type === 'generate_plans') {
         const target = findBestAlertByQuery(db, act.search_query || '', act.alert_id);
@@ -238,6 +409,7 @@ async function executeChatActions(db, actions = []) {
           executed.push({
             type: 'generate_plans',
             ok: true,
+            route: '#alerts',
             alert_id: target.id,
             summary: `Đã chạy AI tạo ${gen.plans.length} phương án xử lý cho vướng mắc #${target.id} ("${target.title.slice(0, 55)}")`,
           });
@@ -248,6 +420,7 @@ async function executeChatActions(db, actions = []) {
         executed.push({
           type: 'generate_report',
           ok: true,
+          route: '#reports',
           report_id: rep.id,
           summary: `Đã tạo mới ${rType === 'weekly' ? 'Báo cáo Tuần' : 'Báo cáo Ngày'} (${rep.period_start}${rep.period_end !== rep.period_start ? ' → ' + rep.period_end : ''})`,
         });
@@ -265,24 +438,29 @@ async function callGeminiChat(db, userMessage, contextSnapshot, history) {
   const model = getSetting(db, 'gemini_model', 'gemini-3.5-flash') || 'gemini-3.5-flash';
   if (!apiKey) return null;
 
-  const systemPrompt = `Bạn là Trợ lý Điều hành Dự án AI của OpsPulse AI (chuyên ngành xây dựng & hoàn thiện nội thất).
-Bạn có quyền ĐỌC dữ liệu thực tế hiện có (vướng mắc 6 nhóm: Tiến độ, Chi phí, Chất lượng, Nhà thầu phụ, Nhà máy, Nhà cung cấp; tin Gmail/Zalo; hạng mục ERP) VÀ THỰC THI CẬP NHẬT SỐ LIỆU trực tiếp vào cơ sở dữ liệu khi người dùng yêu cầu!
+  const systemPrompt = `Bạn là Trợ lý Điều hành Dự án AI của OpsPulse AI (ngành xây dựng & nội thất).
+Bạn có TOÀN QUYỀN ĐỌC và ĐIỀU CHỈNH trực tiếp thông tin trên ứng dụng theo yêu cầu bằng tiếng Việt của người dùng!
 
 QUY TẮC:
-- Nếu người dùng chỉ hỏi thăm / tổng hợp số liệu -> để "actions": [] và trả lời súc tích, có số liệu chính xác từ context.
-- Nếu người dùng yêu cầu THÊM, SỬA, CẬP NHẬT tiến độ, số ngày chậm, người phụ trách, ghi chú thực tế, ĐÁNH DẤU ĐÃ XỬ LÝ, CẬP NHẬT ERP, ĐỀ XUẤT PHƯƠNG ÁN, hoặc TẠO BÁO CÁO -> điền đúng hành động vào mảng "actions".
-- KHÔNG tự động đề xuất phương án nếu người dùng không yêu cầu.
+- Khi người dùng yêu cầu thêm, sửa tiêu đề, sửa nội dung vướng mắc, đổi dự án, chuyển nhóm (trong 6 nhóm: Tiến độ, Chi phí, Chất lượng, Nhà thầu phụ, Nhà máy, Nhà cung cấp), sửa số ngày trễ, đổi phụ trách, đổi mức độ, đánh dấu đã xử lý, XÓA mục rác, GỘP 2 mục trùng, đổi tên dự án hàng loạt, sửa/xóa ERP, đối chiếu lại Gmail-Zalo, đề xuất phương án hoặc tạo báo cáo -> BẮT BUỘC điền đầy đủ mảng "actions" để hệ thống thực thi ngay trên app!
+- Có thể trả về NHIỀU action trong 1 lượt (ví dụ xóa nhiều #ID cùng lúc hoặc sửa nhiều mục cùng lúc).
+- KHÔNG tự chạy "generate_plans" trừ khi người dùng chủ động yêu cầu đề xuất phương án.
 
-Các loại action hợp lệ:
+Danh sách action hợp lệ:
 1. { "type": "create_alert", "title": "string", "project_name": "string", "category": "Tiến độ"|"Chi phí"|"Chất lượng"|"Nhà thầu phụ"|"Nhà máy"|"Nhà cung cấp", "severity": "critical"|"high"|"medium"|"low", "delay_days": number, "owner": "string", "root_cause": "string", "impact": "string" }
-2. { "type": "update_alert", "alert_id": number_optional, "search_query": "từ khóa khớp mục cần sửa", "status": "open"|"in_progress"|"resolved"|"dismissed", "severity": "...", "delay_days": number, "owner": "string", "category": "...", "note": "ghi chú cập nhật mới" }
-3. { "type": "upsert_erp_item", "code": "mã ERP", "title": "string", "project_name": "string", "owner": "string", "planned_end_date": "YYYY-MM-DD", "progress_pct": number, "delay_days": number, "status": "on_track"|"at_risk"|"delayed"|"completed", "notes": "string" }
-4. { "type": "generate_plans", "alert_id": number_optional, "search_query": "string" }
-5. { "type": "generate_report", "report_type": "daily"|"weekly" }
+2. { "type": "update_alert", "alert_id": number, "search_query": "từ khóa nếu không có ID", "title": "tiêu đề mới (nếu sửa)", "project_name": "dự án mới (nếu đổi)", "category": "nhóm mới (nếu đổi)", "categories": ["..."], "status": "open"|"in_progress"|"resolved"|"dismissed", "severity": "critical"|"high"|"medium"|"low", "delay_days": number, "deadline": "YYYY-MM-DD", "owner": "string", "root_cause": "thay thế toàn bộ nội dung vướng mắc (nếu người dùng yêu cầu sửa nội dung)", "note": "bổ sung ghi chú mới", "impact": "tác động mới" }
+3. { "type": "delete_alert", "alert_id": number, "search_query": "string" }
+4. { "type": "merge_alerts", "keep_id": number, "merge_id": number, "new_title": "optional", "project_name": "optional" }
+5. { "type": "rename_project", "from_project": "tên cũ", "to_project": "tên mới" }
+6. { "type": "upsert_erp_item", "code": "mã ERP", "title": "string", "project_name": "string", "owner": "string", "planned_end_date": "YYYY-MM-DD", "progress_pct": number, "delay_days": number, "status": "on_track"|"at_risk"|"delayed"|"completed", "notes": "string" }
+7. { "type": "delete_erp_item", "code": "mã ERP" }
+8. { "type": "reconcile_channels" }
+9. { "type": "generate_plans", "alert_id": number, "search_query": "string" }
+10. { "type": "generate_report", "report_type": "daily"|"weekly" }
 
 Trả về DUY NHẤT JSON:
 {
-  "reply": "Câu trả lời ngắn gọn, rõ ràng bằng tiếng Việt cho người dùng",
+  "reply": "Phản hồi ngắn gọn, rõ ràng bằng tiếng Việt xác nhận đã điều chỉnh gì trên app",
   "actions": []
 }`;
 
@@ -326,35 +504,96 @@ Trả về DUY NHẤT JSON:
 }
 
 /**
- * Deterministic Vietnamese natural-language fallback parser so users can update live numbers
- * (add issues, update status/delay/owner/notes, update ERP progress, query summaries) even without a Gemini API Key!
+ * Rich Vietnamese natural-language app-editing parser (works even without Gemini API Key).
  */
 function parseHeuristicChat(db, userMessage, snapshot) {
   const msg = String(userMessage || '').trim();
   const lower = msg.toLowerCase();
+  const ids = extractAllIds(msg);
 
-  // 1. Generate report command
+  // 1. Reconcile Gmail <-> Zalo
+  if (/(đối chiếu lại|đồng bộ lại)\s*(gmail|zalo|đa kênh)/i.test(msg)) {
+    return {
+      reply: 'Tôi đang chạy đối chiếu lại toàn bộ dữ liệu giữa Gmail, Zalo và ERP.',
+      actions: [{ type: 'reconcile_channels' }],
+    };
+  }
+
+  // 2. Generate Daily / Weekly Report
   if (/(tạo|xuất|lập)\s+báo cáo\s+(tuần|ngày)/i.test(msg)) {
     const isWeekly = /tuần/i.test(msg);
     return {
-      reply: `Tôi đang tổng hợp ${isWeekly ? 'Báo cáo Tuần' : 'Báo cáo Ngày'} mới nhất từ toàn bộ số liệu hiện tại của bạn.`,
+      reply: `Tôi đang tổng hợp ${isWeekly ? 'Báo cáo Tuần' : 'Báo cáo Ngày'} mới nhất từ số liệu trên app.`,
       actions: [{ type: 'generate_report', report_type: isWeekly ? 'weekly' : 'daily' }],
     };
   }
 
-  // 2. Generate AI action plan on demand
+  // 3. Merge two duplicate alerts: "Gộp #47 và #48 [thành ...]"
+  if (/^(gộp|nhập chung|hợp nhất)\b/i.test(msg) && ids.length >= 2) {
+    const newTitleMatch = msg.match(/(?:thành|tiêu đề)\s*[:\-]?\s*["“]?([^"”\n]{4,160})["”]?$/i);
+    const proj = inferProject(msg, '');
+    return {
+      reply: `Tôi đã gộp vướng mắc #${ids[1]} vào #${ids[0]} thành một đầu mục thống nhất trên app.`,
+      actions: [
+        {
+          type: 'merge_alerts',
+          keep_id: ids[0],
+          merge_id: ids[1],
+          new_title: newTitleMatch ? newTitleMatch[1].trim() : undefined,
+          project_name: proj || undefined,
+        },
+      ],
+    };
+  }
+
+  // 4. Delete ERP item or Alert(s): "Xóa #47 và #48" / "Xóa ERP PO26-3117"
+  if (/^(xóa|xoá|bỏ|hủy)\b/i.test(msg)) {
+    if (/\berp\b/i.test(msg)) {
+      const codeMatch = msg.match(/\b((?:ERP|PO|ODC|WESTIN|SNS|DA)[A-Z0-9._-]{2,14})\b/i);
+      if (codeMatch) {
+        return {
+          reply: `Đã xóa hạng mục ERP mã ${codeMatch[1]} khỏi hệ thống.`,
+          actions: [{ type: 'delete_erp_item', code: codeMatch[1] }],
+        };
+      }
+    }
+    if (ids.length > 0) {
+      return {
+        reply: `Đã xóa ${ids.length} mục vướng mắc (${ids.map((id) => `#${id}`).join(', ')}) khỏi app.`,
+        actions: ids.map((id) => ({ type: 'delete_alert', alert_id: id })),
+      };
+    }
+    const target = findBestAlertByQuery(db, msg);
+    if (target) {
+      return {
+        reply: `Đã xóa vướng mắc #${target.id} ("${target.title.slice(0, 60)}") khỏi app.`,
+        actions: [{ type: 'delete_alert', alert_id: target.id }],
+      };
+    }
+  }
+
+  // 5. Rename project globally: "Đổi tên dự án 'A' thành 'B'"
+  const renameMatch = msg.match(/đổi\s+tên\s+dự\s+án\s+["“']?([^"”'\n]+?)["”']?\s+(?:thành|sang)\s+["“']?([^"”'\n]+?)["”']?$/i);
+  if (renameMatch) {
+    return {
+      reply: `Đã đổi tên dự án "${renameMatch[1].trim()}" sang "${renameMatch[2].trim()}" trên toàn bộ ứng dụng.`,
+      actions: [{ type: 'rename_project', from_project: renameMatch[1].trim(), to_project: renameMatch[2].trim() }],
+    };
+  }
+
+  // 6. Generate AI action plan on demand
   if (/(đề xuất phương án|chạy ai phương án|gợi ý cách xử lý|phương án xử lý cho)/i.test(msg)) {
     const matched = findBestAlertByQuery(db, msg);
     if (matched) {
       return {
-        reply: `Đã chạy AI sinh phương án xử lý cho vướng mắc #${matched.id} ("${matched.title}"). Bạn có thể xem chi tiết trong mục Cảnh báo & Vướng mắc.`,
+        reply: `Đã chạy AI sinh phương án xử lý cho vướng mắc #${matched.id} ("${matched.title}").`,
         actions: [{ type: 'generate_plans', alert_id: matched.id }],
       };
     }
   }
 
-  // 3. Upsert ERP item
-  if (/(cập nhật|thêm|sửa)\s+(?:hạng mục\s+)?erp\b/i.test(msg) || /\bpo\d{2}[-_]\d+/i.test(msg)) {
+  // 7. Upsert ERP item
+  if (/(cập nhật|thêm|sửa|điều chỉnh)\s+(?:hạng mục\s+)?erp\b/i.test(msg) || /\bpo\d{2}[-_]\d+/i.test(msg)) {
     const codeMatch = msg.match(/\b((?:ERP|PO|ODC|WESTIN|SNS|DA)[A-Z0-9._-]{2,14})\b/i);
     const pctMatch = msg.match(/(?:tiến độ|đạt|hoàn thành)?\s*(\d{1,3})\s*%/i);
     const delayMatch = msg.match(/(?:chậm|trễ)\s*(\d{1,2})\s*ngày/i);
@@ -365,7 +604,7 @@ function parseHeuristicChat(db, userMessage, snapshot) {
       plannedDate = `${yr}-${dateMatch[2].padStart(2, '0')}-${dateMatch[1].padStart(2, '0')}`;
     }
     const titlePart = msg
-      .replace(/^(cập nhật|thêm|sửa)\s+(?:hạng mục\s+)?erp\s*(?:dự án\s*[^:,-]+)?\s*[:,-]?\s*/i, '')
+      .replace(/^(cập nhật|thêm|sửa|điều chỉnh)\s+(?:hạng mục\s+)?erp\s*(?:dự án\s*[^:,-]+)?\s*[:,-]?\s*/i, '')
       .trim();
     const status = /hoàn thành|xong|100%/i.test(msg)
       ? 'completed'
@@ -378,7 +617,7 @@ function parseHeuristicChat(db, userMessage, snapshot) {
             : undefined;
 
     return {
-      reply: `Đã ghi nhận cập nhật số liệu ERP vào hệ thống.`,
+      reply: 'Đã điều chỉnh số liệu hạng mục ERP trực tiếp trên app.',
       actions: [
         {
           type: 'upsert_erp_item',
@@ -395,7 +634,7 @@ function parseHeuristicChat(db, userMessage, snapshot) {
     };
   }
 
-  // 4. Create new project issue / alert
+  // 8. Create new project issue / alert
   if (/^(thêm|tạo|ghi nhận|bổ sung)\s+(vướng mắc|cảnh báo|vấn đề|sự cố|chậm trễ)/i.test(msg)) {
     const delayMatch = msg.match(/(?:chậm|trễ|quá hạn)\s*(\d{1,2})\s*ngày/i);
     const ownerMatch = msg.match(/(?:phụ trách|giao cho|người xử lý)\s*[:\-]?\s*([^,.;\n]{2,40})/i);
@@ -412,7 +651,7 @@ function parseHeuristicChat(db, userMessage, snapshot) {
     const cats = classifyIssueCategories(msg);
 
     return {
-      reply: `Tôi đã ghi nhận vướng mắc mới vào danh sách dự án (phương án AI vẫn được ẩn cho tới khi bạn bấm yêu cầu).`,
+      reply: 'Đã thêm vướng mắc mới vào danh sách dự án trên app.',
       actions: [
         {
           type: 'create_alert',
@@ -429,12 +668,25 @@ function parseHeuristicChat(db, userMessage, snapshot) {
     };
   }
 
-  // 5. Update existing alert (mark resolved / in_progress / delay days / owner / note)
-  if (/^(cập nhật|sửa|đánh dấu|chuyển|đóng|giao|xác nhận|hoàn thành|xong)/i.test(msg) || /(đã xử lý|đã xong|đang xử lý|giảm trễ|còn trễ|chậm còn|đổi phụ trách)/i.test(msg)) {
-    const matched = findBestAlertByQuery(db, msg);
-    if (matched) {
+  // 9. Rich Edit / Update existing alert(s): title, root_cause, project, category, status, severity, delay_days, owner, impact
+  const isEditIntent =
+    /^(cập nhật|sửa|điều chỉnh|đổi|gán|chuyển|đánh dấu|đóng|giao|xác nhận|hoàn thành|xong)/i.test(msg) ||
+    /(đổi tiêu đề|sửa tiêu đề|sửa nội dung|đổi dự án|chuyển nhóm|đã xử lý|đã xong|đang xử lý|giảm trễ|còn trễ|chậm còn|đổi phụ trách)/i.test(msg);
+
+  if (isEditIntent) {
+    const targetIds = ids.length > 0 ? ids : [];
+    const fallbackTarget = targetIds.length === 0 ? findBestAlertByQuery(db, msg) : null;
+    const targets = targetIds.length > 0 ? targetIds : fallbackTarget ? [fallbackTarget.id] : [];
+
+    if (targets.length > 0) {
+      const titleMatch = msg.match(/(?:đổi|sửa)\s+tiêu\s+đề(?:\s+(?:của\s+)?(?:#\d+|mục\s*\d+))?\s*(?:thành|là|:)\s*["“]?([^"”\n]{3,160})["”]?/i);
+      const contentMatch = msg.match(/(?:sửa|đổi|cập nhật)\s+nội\s+dung(?:\s+(?:của\s+)?(?:#\d+|mục\s*\d+))?\s*(?:thành|là|:)\s*["“]?([^"”\n]{5,360})["”]?/i);
+      const impactMatch = msg.match(/(?:sửa|đổi|cập nhật)\s+tác\s+động\s*(?:thành|là|:)\s*["“]?([^"”\n]{5,240})["”]?/i);
+      const projMatch = msg.match(/(?:đổi|chuyển|gán)\s+(?:dự án|sang dự án|về dự án)(?:\s+(?:của\s+)?(?:#\d+(?:\s*(?:,|và)\s*#?\d+)*))?\s*(?:thành|sang|về|:)\s*["“]?([^"”,.;\n]{2,60})["”]?/i);
+      const catMatch = ISSUE_CATEGORIES.find((c) => new RegExp(`(?:nhóm|sang|thành)\\s+${c}`, 'i').test(msg));
       const delayMatch = msg.match(/(?:còn|giảm trễ còn|chậm|trễ)\s*(?:còn\s*)?(\d{1,2})\s*ngày/i);
       const ownerMatch = msg.match(/(?:giao cho|phụ trách|đổi phụ trách)\s*[:\-]?\s*([^,.;\n]{2,36})/i);
+
       let status;
       if (/(đã xử lý|đã xong|hoàn thành|đóng mục|resolved|xong rồi)/i.test(msg)) status = 'resolved';
       else if (/(đang xử lý|nhận xử lý|in_progress)/i.test(msg)) status = 'in_progress';
@@ -444,30 +696,47 @@ function parseHeuristicChat(db, userMessage, snapshot) {
       if (/nghiêm trọng|critical/i.test(msg)) severity = 'critical';
       else if (/mức cao|ưu tiên cao/i.test(msg)) severity = 'high';
       else if (/trung bình/i.test(msg)) severity = 'medium';
+      else if (/mức thấp/i.test(msg)) severity = 'low';
+
+      const explicitProj = projMatch
+        ? inferProject(projMatch[1], projMatch[1].trim())
+        : /(?:sang dự án|về dự án|đổi dự án)/i.test(msg)
+          ? inferProject(msg, '')
+          : undefined;
+
+      const hasStructuredField = Boolean(
+        titleMatch || contentMatch || impactMatch || explicitProj || catMatch || delayMatch || ownerMatch || status || severity
+      );
+
+      const actions = targets.map((id) => ({
+        type: 'update_alert',
+        alert_id: id,
+        title: titleMatch ? titleMatch[1].trim() : undefined,
+        root_cause: contentMatch ? contentMatch[1].trim() : undefined,
+        impact: impactMatch ? impactMatch[1].trim() : undefined,
+        project_name: explicitProj || undefined,
+        category: catMatch || undefined,
+        status,
+        severity,
+        delay_days: delayMatch ? Number(delayMatch[1]) : undefined,
+        owner: ownerMatch ? ownerMatch[1].trim() : undefined,
+        note: !contentMatch && !hasStructuredField ? msg : !contentMatch && /ghi chú|bổ sung|cập nhật #/i.test(msg) ? msg : undefined,
+      }));
 
       return {
-        reply: `Đã cập nhật trực tiếp số liệu cho vướng mắc #${matched.id} ("${matched.title.slice(0, 70)}").`,
-        actions: [
-          {
-            type: 'update_alert',
-            alert_id: matched.id,
-            status,
-            severity,
-            delay_days: delayMatch ? Number(delayMatch[1]) : undefined,
-            owner: ownerMatch ? ownerMatch[1].trim() : undefined,
-            note: msg,
-          },
-        ],
+        reply: `Đã điều chỉnh trực tiếp thông tin trên app cho ${targets.map((id) => `#${id}`).join(', ')}.`,
+        actions,
       };
     }
+
     return {
       reply:
-        'Tôi chưa xác định chính xác bạn muốn cập nhật mục vướng mắc nào. Bạn có thể ghi rõ **mã số #ID** (ví dụ: *"Cập nhật #41 giảm trễ còn 10 ngày"*) hoặc tên dự án/từ khóa (ví dụ: *"Đánh dấu mục BMD ODC là đã xử lý"*).',
+        'Tôi chưa xác định rõ mục nào trên app bạn muốn sửa. Hãy ghi kèm **mã `#ID`** (bấm trực tiếp vào danh sách bên phải để chèn nhanh), ví dụ:\n• *"Đổi tiêu đề #47 thành Defect vách hiệu ứng dãy 3"*\n• *"Đổi dự án #47, #48 sang Sonasea Nha Trang"*\n• *"Chuyển #40 sang nhóm Nhà máy"*\n• *"Xóa #48"* hoặc *"Gộp #47 và #48"*',
       actions: [],
     };
   }
 
-  // 6. Query / Summary question
+  // 10. Query / Summary question
   const openAlerts = snapshot.alerts.filter((a) => a.status === 'open' || a.status === 'in_progress');
   const projFilter = inferProject(msg, '');
   const catFilter = ISSUE_CATEGORIES.find((c) => lower.includes(c.toLowerCase()));
@@ -488,14 +757,14 @@ function parseHeuristicChat(db, userMessage, snapshot) {
   }
 
   const lines = [
-    `Hiện có **${filtered.length} vướng mắc đang mở**${projFilter ? ` tại **${projFilter}**` : ''}${catFilter ? ` thuộc nhóm **${catFilter}**` : ''} (tổng nguồn: ${snapshot.stats.by_channel.gmail} Gmail · ${snapshot.stats.by_channel.zalo} Zalo · ${snapshot.stats.by_channel.erp} ERP):`,
+    `Hiện có **${filtered.length} vướng mắc đang mở**${projFilter ? ` tại **${projFilter}**` : ''}${catFilter ? ` thuộc nhóm **${catFilter}**` : ''} (Gmail: ${snapshot.stats.by_channel.gmail} · Zalo: ${snapshot.stats.by_channel.zalo} · ERP: ${snapshot.stats.by_channel.erp}):`,
     '',
-    ...filtered.slice(0, 8).map(
+    ...filtered.slice(0, 10).map(
       (a) =>
         `• **#${a.id}** [${a.project_name} · ${a.category}${a.delay_days ? ` · trễ ${a.delay_days} ngày` : ''}]: ${a.title.slice(0, 95)}`
     ),
     '',
-    '💡 *Bạn có thể nhắn lệnh trực tiếp tại đây để cập nhật số liệu, ví dụ: "Cập nhật #41 giảm trễ còn 10 ngày, đã giao 5/14 hạng mục" hoặc "Đánh dấu #43 đã xử lý".*',
+    '💡 *Bạn có thể điều chỉnh trực tiếp thông tin trên app bằng cách nhắn: "Đổi tiêu đề #ID thành ...", "Đổi dự án #ID sang ...", "Chuyển #ID sang nhóm Nhà máy", "Gộp #ID1 và #ID2", hoặc "Xóa #ID".*',
   ];
   return { reply: lines.join('\n'), actions: [] };
 }
@@ -508,7 +777,7 @@ function buildContextSnapshot(db) {
       ORDER BY CASE status WHEN 'open' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
                CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
                delay_days DESC
-      LIMIT 35
+      LIMIT 40
     `)
     .all()
     .map((a) => ({
@@ -543,7 +812,6 @@ async function handleChatMessage(db, userText) {
     throw Object.assign(new Error('Vui lòng nhập nội dung chat'), { statusCode: 400 });
   }
 
-  // Save user message
   db.prepare("INSERT INTO chat_messages (role, content) VALUES ('user', ?)").run(text);
 
   const snapshot = buildContextSnapshot(db);
@@ -568,7 +836,7 @@ async function handleChatMessage(db, userText) {
   }
 
   const executedActions = await executeChatActions(db, aiResult.actions || []);
-  const replyText = String(aiResult.reply || 'Đã xử lý yêu cầu của bạn.');
+  const replyText = String(aiResult.reply || 'Đã xử lý yêu cầu điều chỉnh trên app.');
 
   const info = db
     .prepare("INSERT INTO chat_messages (role, content, actions_json, engine) VALUES ('assistant', ?, ?, ?)")
@@ -584,7 +852,7 @@ async function handleChatMessage(db, userText) {
   };
 }
 
-function getChatHistory(db, limit = 50) {
+function getChatHistory(db, limit = 60) {
   return db
     .prepare('SELECT * FROM chat_messages ORDER BY id ASC LIMIT ?')
     .all(limit)

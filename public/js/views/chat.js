@@ -2,27 +2,47 @@ import API, { esc, fmtTime, LABELS } from '../api.js';
 
 const QUICK_PROMPTS = [
   {
-    label: '📊 Tóm tắt vướng mắc đang mở',
-    text: 'Tóm tắt toàn bộ các vướng mắc nghiêm trọng đang mở theo dự án',
+    label: '📊 Tóm tắt vướng mắc',
+    text: 'Tóm tắt toàn bộ các vướng mắc đang mở theo dự án',
     autoSend: true,
   },
   {
-    label: '📝 Thêm vướng mắc mới',
-    text: 'Thêm vướng mắc dự án ODC Đồng Khởi: ',
+    label: '✏️ Đổi tiêu đề / nội dung',
+    text: 'Đổi tiêu đề # thành ',
     autoSend: false,
   },
   {
-    label: '✏️ Cập nhật số ngày trễ / tiến độ',
-    text: 'Cập nhật #',
+    label: '📁 Đổi dự án',
+    text: 'Đổi dự án # sang ',
     autoSend: false,
   },
   {
-    label: '✅ Đánh dấu đã xử lý',
+    label: '🏷️ Đổi nhóm',
+    text: 'Chuyển # sang nhóm Nhà máy',
+    autoSend: false,
+  },
+  {
+    label: '🔗 Gộp 2 mục trùng',
+    text: 'Gộp # và #',
+    autoSend: false,
+  },
+  {
+    label: '🗑 Xóa mục',
+    text: 'Xóa #',
+    autoSend: false,
+  },
+  {
+    label: '✅ Đã xử lý',
     text: 'Đánh dấu # đã xử lý',
     autoSend: false,
   },
   {
-    label: '📦 Cập nhật tiến độ ERP',
+    label: '📝 Thêm vướng mắc',
+    text: 'Thêm vướng mắc dự án ODC Đồng Khởi: ',
+    autoSend: false,
+  },
+  {
+    label: '📦 Sửa ERP',
     text: 'Cập nhật ERP dự án WESTIN-MUR mã PO26-01: tiến độ 80%, đúng tiến độ',
     autoSend: false,
   },
@@ -48,9 +68,9 @@ function renderMessageBubble(m) {
                 ${actions
                   .map(
                     (a) => `
-                  <div class="chat-action-item ${a.ok ? 'ok' : 'err'}">
-                    <span>${a.ok ? '✓' : '✕'}</span>
-                    <span>${esc(a.summary)}</span>
+                  <div class="chat-action-item ${a.ok ? 'ok' : 'err'}" style="justify-content:space-between;">
+                    <span style="display:flex;gap:6px;"><span>${a.ok ? '✓' : '✕'}</span><span>${esc(a.summary)}</span></span>
+                    ${a.ok && a.route ? `<a href="${esc(a.route)}" style="color:var(--primary);text-decoration:none;white-space:nowrap;margin-left:8px;">Xem →</a>` : ''}
                   </div>
                 `
                   )
@@ -79,14 +99,16 @@ export async function mountChatPanel(rootEl, ctx, { compact = false, onDataMutat
           items.length
             ? items.map(renderMessageBubble).join('')
             : `<div class="chat-welcome">
-                <div style="font-size:15px;font-weight:700;margin-bottom:6px;">🤖 Trợ lý Chat AI Cập nhật Số liệu</div>
+                <div style="font-size:15px;font-weight:700;margin-bottom:6px;">🤖 Trợ lý Chat AI Điều chỉnh &amp; Cập nhật App</div>
                 <div style="font-size:13px;color:var(--text-muted);line-height:1.55;">
-                  Bạn có thể nhắn tiếng Việt tự nhiên để <strong>hỏi tổng hợp số liệu</strong> hoặc <strong>cập nhật trực tiếp vào hệ thống</strong>:
+                  Bạn có thể nhắn yêu cầu tiếng Việt tự nhiên để <strong>điều chỉnh trực tiếp mọi thông tin trên ứng dụng</strong>:
                   <ul style="margin:8px 0 0 18px;padding:0;">
-                    <li><em>"Thêm vướng mắc dự án ODC Đồng Khởi: Nhà máy BMD thiếu 5 tấm veneer, chậm 3 ngày, mức Nghiêm trọng"</em></li>
-                    <li><em>"Cập nhật #41 giảm trễ còn 10 ngày, đã giao 6/14 hạng mục"</em></li>
-                    <li><em>"Đánh dấu #43 đã xử lý"</em></li>
-                    <li><em>"Cập nhật ERP mã PO26-3117 tiến độ 90%, đúng tiến độ"</em></li>
+                    <li><em>"Đổi tiêu đề #47 thành Defect vách hiệu ứng dãy 3"</em></li>
+                    <li><em>"Đổi dự án #47, #48 sang Sonasea Nha Trang"</em></li>
+                    <li><em>"Chuyển #40 sang nhóm Nhà máy"</em></li>
+                    <li><em>"Gộp #47 và #48"</em> hoặc <em>"Xóa #48"</em></li>
+                    <li><em>"Cập nhật #41 giảm trễ còn 10 ngày, phụ trách anh Trung"</em></li>
+                    <li><em>"Đổi tên dự án 'Sonasea Nha Trang (Ballroom)' thành 'Sonasea Nha Trang (26036/26041)'"</em></li>
                   </ul>
                 </div>
               </div>`

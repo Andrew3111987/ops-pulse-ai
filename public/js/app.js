@@ -1,10 +1,10 @@
-import API from './api.js?v=8';
-import { renderDashboard } from './views/dashboard.js?v=8';
-import { renderAlerts } from './views/alerts.js?v=8';
-import { renderFeed } from './views/feed.js?v=8';
-import { renderReports, setReportPreset } from './views/reports.js?v=8';
-import { renderChatPage, mountChatPanel } from './views/chat.js?v=8';
-import { renderIntegrations } from './views/integrations.js?v=8';
+import API from './api.js?v=9';
+import { renderDashboard } from './views/dashboard.js?v=9';
+import { renderAlerts } from './views/alerts.js?v=9';
+import { renderFeed } from './views/feed.js?v=9';
+import { renderReports, setReportPreset } from './views/reports.js?v=9';
+import { renderChatPage, mountChatPanel } from './views/chat.js?v=9';
+import { renderIntegrations } from './views/integrations.js?v=9';
 
 const ROUTES = {
   dashboard: {

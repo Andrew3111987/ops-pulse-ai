@@ -314,3 +314,56 @@ test('POST /api/chat/send creates issues, updates live alert numbers & ERP progr
   assert.equal(hist.status, 200);
   assert.ok(hist.json.items.length >= 6);
 });
+
+test('POST /api/chat/send edits title, project, category, merges duplicates, and deletes alerts', async () => {
+  const a1 = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: 'Thêm vướng mắc dự án Chung: Defect vách hiệu ứng dãy 3' }),
+  });
+  const id1 = a1.json.message.actions[0].alert_id;
+
+  const a2 = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: 'Thêm vướng mắc dự án Chung: Trùng defect vách hiệu ứng dãy 3' }),
+  });
+  const id2 = a2.json.message.actions[0].alert_id;
+
+  // Edit title, project, category via chat
+  await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: `Đổi tiêu đề #${id1} thành Defect vách hiệu ứng dãy 3 khu Public` }),
+  });
+  await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: `Đổi dự án #${id1} sang Sonasea Nha Trang` }),
+  });
+  await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: `Chuyển #${id1} sang nhóm Chất lượng` }),
+  });
+
+  // Merge id2 into id1
+  const mergeRes = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: `Gộp #${id1} và #${id2}` }),
+  });
+  assert.equal(mergeRes.status, 200);
+  assert.equal(mergeRes.json.mutated, true);
+
+  let alerts = (await api('/api/alerts')).json.items;
+  const kept = alerts.find((a) => a.id === id1);
+  assert.ok(kept);
+  assert.equal(kept.title, 'Defect vách hiệu ứng dãy 3 khu Public');
+  assert.equal(kept.project_name, 'Sonasea Nha Trang (26036/26041)');
+  assert.equal(kept.category, 'Chất lượng');
+  assert.equal(alerts.find((a) => a.id === id2), undefined);
+
+  // Delete id1 via chat
+  const delRes = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: `Xóa #${id1}` }),
+  });
+  assert.equal(delRes.status, 200);
+  alerts = (await api('/api/alerts')).json.items;
+  assert.equal(alerts.find((a) => a.id === id1), undefined);
+});
