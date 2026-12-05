@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const { getSetting, dateOffset } = require('../db');
 const {
   ISSUE_CATEGORIES,
-  GEMINI_FALLBACK_MODELS,
+  callGeminiJson,
   classifyIssueCategories,
   generatePlansForAlert,
   reconcileAllChannels,
@@ -516,52 +516,19 @@ Trả về DUY NHẤT JSON:
   "actions": []
 }`;
 
-  const candidates = Array.from(new Set([model, ...GEMINI_FALLBACK_MODELS]));
-  let lastErr = null;
-  for (const m of candidates) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: JSON.stringify({
-                  today: dateOffset(0),
-                  current_data: contextSnapshot,
-                  recent_chat: history.slice(-6),
-                  user_message: userMessage,
-                }),
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-
-    if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      lastErr = new Error(`Gemini (${m}) lỗi ${res.status}: ${t.slice(0, 180)}`);
-      if (res.status === 404 || res.status === 400 || res.status === 429) continue;
-      throw lastErr;
-    }
-    const data = await res.json();
-    const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    if (!raw) throw new Error('Gemini không trả về dữ liệu');
-    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-    const parsed = JSON.parse(cleaned);
-    parsed._model_used = m;
-    return parsed;
-  }
-  throw lastErr || new Error('Không gọi được Gemini API');
+  const parsed = await callGeminiJson(
+    db,
+    systemPrompt,
+    JSON.stringify({
+      today: dateOffset(0),
+      current_data: contextSnapshot,
+      recent_chat: history.slice(-6),
+      user_message: userMessage,
+    })
+  );
+  if (!parsed) return null;
+  parsed._model_used = getSetting(db, 'gemini_model', 'gemini-3.6-flash');
+  return parsed;
 }
 
 /**

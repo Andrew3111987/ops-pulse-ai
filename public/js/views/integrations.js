@@ -22,18 +22,19 @@ export async function renderIntegrations(container, ctx) {
         </div>
         <form id="form-gemini" class="form-grid">
           <div class="form-field full">
-            <label class="form-label">Gemini API Key (Google AI Studio)</label>
-            <input class="input" type="password" name="gemini_api_key" placeholder="${c.gemini_api_key ? esc(s.gemini_api_key) : 'AIzaSy...'}" />
+            <label class="form-label">Gemini API Key (hỗ trợ cả Google AI Studio <code>AIza...</code> & Vertex AI Express <code>AQ....</code>)</label>
+            <input class="input" type="password" name="gemini_api_key" placeholder="${c.gemini_api_key ? esc(s.gemini_api_key) : 'AIzaSy... hoặc AQ.Ab...'}" />
           </div>
           <div class="form-field">
             <label class="form-label">Model Gemini</label>
             <select class="select" name="gemini_model">
-              <option value="gemini-3.5-flash" ${(s.gemini_model || 'gemini-3.5-flash') === 'gemini-3.5-flash' ? 'selected' : ''}>gemini-3.5-flash (AI Flash 3.5)</option>
-              <option value="gemini-3.5-flash-lite" ${s.gemini_model === 'gemini-3.5-flash-lite' ? 'selected' : ''}>gemini-3.5-flash-lite (AI Flash 3.5 Lite)</option>
-              <option value="gemini-2.5-flash" ${s.gemini_model === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash (Khuyên dùng cho Free Key)</option>
-              <option value="gemini-2.5-flash-lite" ${s.gemini_model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>gemini-2.5-flash-lite (Siêu nhẹ · Free Key)</option>
+              <option value="gemini-3.6-flash" ${(s.gemini_model || 'gemini-3.6-flash') === 'gemini-3.6-flash' ? 'selected' : ''}>gemini-3.6-flash (Khuyên dùng 2026)</option>
+              <option value="gemini-3.5-flash" ${s.gemini_model === 'gemini-3.5-flash' ? 'selected' : ''}>gemini-3.5-flash (AI Flash 3.5)</option>
+              <option value="gemini-3.5-flash-lite" ${s.gemini_model === 'gemini-3.5-flash-lite' ? 'selected' : ''}>gemini-3.5-flash-lite (Nhẹ · Tiết kiệm)</option>
+              <option value="gemini-3-flash-preview" ${s.gemini_model === 'gemini-3-flash-preview' ? 'selected' : ''}>gemini-3-flash-preview (Flash 3 Preview)</option>
               <option value="gemini-3.8-flash" ${s.gemini_model === 'gemini-3.8-flash' ? 'selected' : ''}>gemini-3.8-flash (Flash thế hệ mới)</option>
-              <option value="gemini-2.5-pro" ${s.gemini_model === 'gemini-2.5-pro' ? 'selected' : ''}>gemini-2.5-pro (Phân tích chuyên sâu)</option>
+              <option value="gemini-3-pro-preview" ${s.gemini_model === 'gemini-3-pro-preview' ? 'selected' : ''}>gemini-3-pro-preview (Phân tích chuyên sâu)</option>
+              <option value="gemini-2.5-flash" ${s.gemini_model === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash (Cũ — chỉ tài khoản cũ)</option>
             </select>
           </div>
           <div class="form-field">
@@ -307,12 +308,16 @@ export async function renderIntegrations(container, ctx) {
     btn.textContent = '⏳ Đang kiểm tra...';
     try {
       const res = await API.request('/api/ai/test', { method: 'POST', body: '{}' });
+      const epText = res.endpoint ? ` qua ${res.endpoint}` : '';
       ctx.toast(
         res.switched_from
-          ? `✓ Gemini Key hoạt động tốt với ${res.active_model} (tự dự phòng từ ${res.switched_from})!`
-          : `✓ Kết nối Gemini API thành công (${res.active_model})!`,
+          ? `✓ Đã tự chuyển sang ${res.active_model}${epText} (từ ${res.switched_from}) và lưu cấu hình!`
+          : `✓ Kết nối thành công (${res.active_model}${epText})!`,
         'success'
       );
+      if (res.switched_from) {
+        renderIntegrations(container, ctx);
+      }
     } catch (err) {
       ctx.toast(`Gemini Key lỗi: ${err.message}`, 'error');
     } finally {

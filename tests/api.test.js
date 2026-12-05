@@ -544,3 +544,15 @@ test('POST /api/integrations/gmail/import-batch filters non-project noise and ex
   assert.equal(imported.attachments[0].has_text, true);
   assert.equal(msgs.find((m) => m.external_id === 'gmail_noise_promo_1'), undefined);
 });
+
+test('Gemini endpoint auto-routing selects Vertex AI Express for AQ. keys and AI Studio for AIza keys', () => {
+  const { buildGeminiEndpoints } = require('../server/services/ai-engine');
+  const aqEps = buildGeminiEndpoints('AQ.TestVertexExpressKey');
+  assert.equal(aqEps[0].id, 'vertex_express');
+  assert.ok(aqEps[0].buildUrl('gemini-3.6-flash').includes('aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.6-flash:generateContent'));
+  assert.equal(aqEps[0].headers['x-goog-api-key'], 'AQ.TestVertexExpressKey');
+
+  const studioEps = buildGeminiEndpoints('AIzaSyTestStudioKey');
+  assert.equal(studioEps[0].id, 'ai_studio');
+  assert.ok(studioEps[0].buildUrl('gemini-3.6-flash').includes('generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent'));
+});

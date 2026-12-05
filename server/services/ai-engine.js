@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { getSetting, dateOffset } = require('../db');
+const { getSetting, setSetting, dateOffset } = require('../db');
 const { getRelevantPtcContext } = require('../knowledge/ptc-procedures');
 
 const ISSUE_CATEGORIES = [
@@ -14,84 +14,179 @@ const ISSUE_CATEGORIES = [
 ];
 
 const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.6-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+  'gemini-3-flash-preview',
   'gemini-3.8-flash',
+  'gemini-3-pro-preview',
+  'gemini-2.5-flash',
 ];
 
-async function callGeminiJson(db, systemPrompt, userPrompt) {
-  const apiKey = getSetting(db, 'gemini_api_key');
-  const preferred = getSetting(db, 'gemini_model', 'gemini-3.5-flash') || 'gemini-3.5-flash';
+/**
+ * Build endpoint candidates automatically based on API key format:
+ * - "AQ...." keys are Google Cloud Vertex AI Express Mode keys -> aiplatform.googleapis.com
+ * - "AIza..." keys are Google AI Studio keys -> generativelanguage.googleapis.com
+ */
+function buildGeminiEndpoints(apiKey) {
+  const key = String(apiKey || '').trim();
+  const vertexEndpoint = {
+    id: 'vertex_express',
+    label: 'Vertex AI Express (aiplatform.googleapis.com)',
+    buildUrl: (model) =>
+      `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': key,
+    },
+  };
+  const studioEndpoint = {
+    id: 'ai_studio',
+    label: 'Google AI Studio (generativelanguage.googleapis.com)',
+    buildUrl: (model) =>
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+    headers: {
+      'Content-Type': 'application/json',
+    },
+  };
+
+  if (key.startsWith('AQ.')) {
+    return [vertexEndpoint, studioEndpoint];
+  }
+  return [studioEndpoint, vertexEndpoint];
+}
+
+async function discoverStudioModels(apiKey) {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.models || [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => /gemini/i.test(name) && !/embedding|tts|image|veo|lyria|aqa/i.test(name))
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
+async function callGeminiRaw(db, payloadBuilder, { autoSaveWorkingModel = false } = {}) {
+  const apiKey = String(getSetting(db, 'gemini_api_key') || '').trim();
+  const preferred = getSetting(db, 'gemini_model', 'gemini-3.6-flash') || 'gemini-3.6-flash';
   if (!apiKey) return null;
 
+  const endpoints = buildGeminiEndpoints(apiKey);
   const candidates = Array.from(new Set([preferred, ...GEMINI_FALLBACK_MODELS]));
-  let lastErr = null;
+  const errors = [];
 
-  for (const model of candidates) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+  const tryList = async (endpoint, models) => {
+    for (const model of models) {
+      const url = endpoint.buildUrl(model);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: endpoint.headers,
+        body: JSON.stringify(payloadBuilder(model, endpoint)),
+      });
 
-    if (!res.ok) {
+      if (res.ok) {
+        const data = await res.json();
+        if (autoSaveWorkingModel && model !== preferred) {
+          setSetting(db, 'gemini_model', model);
+        }
+        return {
+          data,
+          model,
+          endpointId: endpoint.id,
+          endpointLabel: endpoint.label,
+          switchedFrom: model !== preferred ? preferred : undefined,
+        };
+      }
+
       const errText = await res.text().catch(() => '');
-      lastErr = new Error(`Gemini (${model}) lỗi ${res.status}: ${errText.slice(0, 220)}`);
-      // Retry next candidate model on 404 / 400 / 429 (free-tier quota exceeded on a specific model)
-      if (res.status === 404 || res.status === 400 || res.status === 429) continue;
-      throw lastErr;
+      errors.push(`${endpoint.id}/${model} (${res.status}): ${errText.slice(0, 140)}`);
+      if (res.status === 401 || res.status === 403) {
+        // Invalid key on this endpoint -> move to next endpoint immediately
+        break;
+      }
+      if (res.status === 404 || res.status === 400 || res.status === 429) {
+        continue;
+      }
+      throw new Error(`Gemini (${model}) lỗi ${res.status}: ${errText.slice(0, 200)}`);
     }
+    return null;
+  };
 
-    const data = await res.json();
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    if (!rawText) throw new Error('Gemini API không trả về nội dung JSON');
+  for (const ep of endpoints) {
+    const hit = await tryList(ep, candidates);
+    if (hit) return hit;
 
-    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-    return JSON.parse(cleaned);
+    // For AI Studio keys, dynamically query ListModels if preset candidates all failed
+    if (ep.id === 'ai_studio' && !apiKey.startsWith('AQ.')) {
+      const discovered = (await discoverStudioModels(apiKey)).filter((m) => !candidates.includes(m));
+      if (discovered.length) {
+        const discoveredHit = await tryList(ep, discovered);
+        if (discoveredHit) return discoveredHit;
+      }
+    }
   }
 
-  throw lastErr || new Error('Không gọi được Gemini API');
+  const combinedErr = errors.join(' | ');
+  if (/User location is not supported/i.test(combinedErr) && !apiKey.startsWith('AQ.')) {
+    throw new Error(
+      `Vùng máy chủ chưa được Google AI Studio miễn phí hỗ trợ cho model đã chọn. Gợi ý: dùng API Key từ Vertex AI Express (bắt đầu bằng AQ.) hoặc đổi Region Render sang Oregon (US). Chi tiết: ${combinedErr.slice(0, 260)}`
+    );
+  }
+  if (/exceeded your current quota|RESOURCE_EXHAUSTED/i.test(combinedErr)) {
+    throw new Error(
+      `API Key đã hết hạn mức (Quota 429) trên các model khả dụng. Vui lòng kiểm tra hạn mức/Billing trên Google AI Studio hoặc Vertex AI. Chi tiết: ${combinedErr.slice(0, 260)}`
+    );
+  }
+  throw new Error(combinedErr.slice(0, 380) || 'Không gọi được Gemini API');
+}
+
+async function callGeminiJson(db, systemPrompt, userPrompt) {
+  const result = await callGeminiRaw(db, () => ({
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: 'application/json',
+    },
+  }));
+  if (!result) return null;
+
+  const rawText = result.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  if (!rawText) throw new Error('Gemini API không trả về nội dung JSON');
+
+  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+  return JSON.parse(cleaned);
 }
 
 async function testGeminiConnection(db) {
-  const apiKey = getSetting(db, 'gemini_api_key');
-  const preferred = getSetting(db, 'gemini_model', 'gemini-3.5-flash') || 'gemini-3.5-flash';
+  const apiKey = String(getSetting(db, 'gemini_api_key') || '').trim();
   if (!apiKey) {
     return { ok: false, error: 'Chưa nhập Gemini API Key.' };
   }
-  const candidates = Array.from(new Set([preferred, ...GEMINI_FALLBACK_MODELS]));
-  const errors = [];
-  for (const model of candidates) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+  try {
+    const hit = await callGeminiRaw(
+      db,
+      () => ({
         contents: [{ role: 'user', parts: [{ text: 'Trả lời đúng 1 từ: OK' }] }],
       }),
-    });
-    if (res.ok) {
-      return {
-        ok: true,
-        active_model: model,
-        switched_from: model !== preferred ? preferred : undefined,
-      };
-    }
-    const errText = await res.text().catch(() => '');
-    errors.push(`${model} (${res.status}): ${errText.slice(0, 140)}`);
-    if (res.status === 401 || res.status === 403) break;
+      { autoSaveWorkingModel: true }
+    );
+    return {
+      ok: true,
+      active_model: hit.model,
+      endpoint: hit.endpointLabel,
+      switched_from: hit.switchedFrom,
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
-  return { ok: false, error: errors.join(' | ') };
 }
 
 function normalizeAscii(str) {
@@ -1331,6 +1426,8 @@ Trả về JSON theo schema:
 module.exports = {
   ISSUE_CATEGORIES,
   GEMINI_FALLBACK_MODELS,
+  buildGeminiEndpoints,
+  callGeminiJson,
   testGeminiConnection,
   analyzePendingData,
   reconcileAllChannels,
