@@ -12,36 +12,84 @@ const ISSUE_CATEGORIES = [
   'Nhà cung cấp',
 ];
 
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
+];
+
 async function callGeminiJson(db, systemPrompt, userPrompt) {
   const apiKey = getSetting(db, 'gemini_api_key');
-  const model = getSetting(db, 'gemini_model', 'gemini-3.5-flash') || 'gemini-3.5-flash';
+  const preferred = getSetting(db, 'gemini_model', 'gemini-3.5-flash') || 'gemini-3.5-flash';
   if (!apiKey) return null;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+  const candidates = Array.from(new Set([preferred, ...GEMINI_FALLBACK_MODELS]));
+  let lastErr = null;
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini API lỗi (${res.status}): ${errText.slice(0, 240)}`);
+  for (const model of candidates) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      lastErr = new Error(`Gemini (${model}) lỗi ${res.status}: ${errText.slice(0, 220)}`);
+      // Retry next candidate model on 404 / model-not-found / unsupported
+      if (res.status === 404 || res.status === 400) continue;
+      throw lastErr;
+    }
+
+    const data = await res.json();
+    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!rawText) throw new Error('Gemini API không trả về nội dung JSON');
+
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    return JSON.parse(cleaned);
   }
 
-  const data = await res.json();
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!rawText) throw new Error('Gemini API không trả về nội dung JSON');
+  throw lastErr || new Error('Không gọi được Gemini API');
+}
 
-  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-  return JSON.parse(cleaned);
+async function testGeminiConnection(db) {
+  const apiKey = getSetting(db, 'gemini_api_key');
+  const preferred = getSetting(db, 'gemini_model', 'gemini-3.5-flash') || 'gemini-3.5-flash';
+  if (!apiKey) {
+    return { ok: false, error: 'Chưa nhập Gemini API Key.' };
+  }
+  const candidates = Array.from(new Set([preferred, ...GEMINI_FALLBACK_MODELS]));
+  const errors = [];
+  for (const model of candidates) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: 'Trả lời đúng 1 từ: OK' }] }],
+      }),
+    });
+    if (res.ok) {
+      return {
+        ok: true,
+        active_model: model,
+        switched_from: model !== preferred ? preferred : undefined,
+      };
+    }
+    const errText = await res.text().catch(() => '');
+    errors.push(`${model} (${res.status}): ${errText.slice(0, 140)}`);
+    if (res.status === 401 || res.status === 403) break;
+  }
+  return { ok: false, error: errors.join(' | ') };
 }
 
 function normalizeAscii(str) {
@@ -1065,6 +1113,8 @@ Trả về JSON theo schema:
 
 module.exports = {
   ISSUE_CATEGORIES,
+  GEMINI_FALLBACK_MODELS,
+  testGeminiConnection,
   analyzePendingData,
   reconcileAllChannels,
   generatePlansForAlert,

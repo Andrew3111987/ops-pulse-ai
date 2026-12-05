@@ -43,6 +43,7 @@ export async function renderIntegrations(container, ctx) {
             </select>
           </div>
           <div class="form-field full" style="flex-direction:row;justify-content:flex-end;gap:8px;">
+            <button class="btn btn-outline btn-sm" id="btn-test-gemini" type="button">🧪 Kiểm tra kết nối Gemini</button>
             <button class="btn btn-primary btn-sm" type="submit">Lưu cấu hình AI</button>
           </div>
         </form>
@@ -298,6 +299,26 @@ export async function renderIntegrations(container, ctx) {
   bindSettingsForm('form-gmail', 'Đã lưu cấu hình Gmail OAuth.');
   bindSettingsForm('form-zalo', 'Đã lưu cấu hình Zalo Webhook.');
   bindSettingsForm('form-erp', 'Đã lưu cấu hình ERP API.');
+
+  container.querySelector('#btn-test-gemini').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang kiểm tra...';
+    try {
+      const res = await API.request('/api/ai/test', { method: 'POST', body: '{}' });
+      ctx.toast(
+        res.switched_from
+          ? `✓ Gemini Key hoạt động tốt với ${res.active_model} (tự dự phòng từ ${res.switched_from})!`
+          : `✓ Kết nối Gemini API thành công (${res.active_model})!`,
+        'success'
+      );
+    } catch (err) {
+      ctx.toast(`Gemini Key lỗi: ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🧪 Kiểm tra kết nối Gemini';
+    }
+  });
 
   // Gmail OAuth connect / sync / disconnect
   container.querySelector('#btn-gmail-connect').addEventListener('click', async () => {

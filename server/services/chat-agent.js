@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { getSetting, dateOffset } = require('../db');
 const {
   ISSUE_CATEGORIES,
+  GEMINI_FALLBACK_MODELS,
   classifyIssueCategories,
   generatePlansForAlert,
   reconcileAllChannels,
@@ -224,6 +225,54 @@ async function executeChatActions(db, actions = []) {
           route: '#alerts',
           alert_id: target.id,
           summary: `Đã điều chỉnh vướng mắc #${target.id}: ${changes.join(', ') || 'đã lưu thay đổi'}`,
+        });
+      } else if (act.type === 'delete_older_than_days') {
+        const days = Math.max(0, Number(act.days || 0));
+        if (!Number.isFinite(days)) continue;
+        const cutoffDate = new Date();
+        cutoffDate.setDate(cutoffDate.getDate() - days);
+        const pad = (n) => String(n).padStart(2, '0');
+        const cutoffIso = `${cutoffDate.getFullYear()}-${pad(cutoffDate.getMonth() + 1)}-${pad(cutoffDate.getDate())}T${pad(cutoffDate.getHours())}:${pad(cutoffDate.getMinutes())}:00`;
+        const targetScope = act.scope || 'all'; // 'all' | 'alerts' | 'messages' | 'reports'
+
+        let delAlerts = 0;
+        let delMsgs = 0;
+        let delReports = 0;
+        if (targetScope === 'all' || targetScope === 'alerts') {
+          delAlerts = db.prepare('DELETE FROM alerts WHERE detected_at < ?').run(cutoffIso).changes;
+        }
+        if (targetScope === 'all' || targetScope === 'messages') {
+          delMsgs = db.prepare('DELETE FROM messages WHERE occurred_at < ?').run(cutoffIso).changes;
+        }
+        if (targetScope === 'all' || targetScope === 'reports') {
+          delReports = db.prepare('DELETE FROM reports WHERE period_end < ?').run(cutoffIso.slice(0, 10)).changes;
+        }
+
+        executed.push({
+          type: 'delete_older_than_days',
+          ok: true,
+          route: '#alerts',
+          summary: `Đã xóa toàn bộ dữ liệu cũ hơn ${days} ngày (trước ${cutoffIso.slice(0, 10)}): ${delAlerts} vướng mắc, ${delMsgs} tin nhắn/email${delReports ? `, ${delReports} báo cáo` : ''}.`,
+        });
+      } else if (act.type === 'delete_by_filter') {
+        let delAlerts = 0;
+        let delMsgs = 0;
+        if (act.status && ['open', 'in_progress', 'resolved', 'dismissed'].includes(act.status)) {
+          delAlerts += db.prepare('DELETE FROM alerts WHERE status = ?').run(act.status).changes;
+        } else if (act.channel && ['zalo', 'gmail', 'erp'].includes(act.channel)) {
+          delMsgs += db.prepare('DELETE FROM messages WHERE channel = ?').run(act.channel).changes;
+          delAlerts += db.prepare('DELETE FROM alerts WHERE source_channels = ?').run(JSON.stringify([act.channel])).changes;
+        } else if (act.project_name) {
+          delAlerts += db.prepare('DELETE FROM alerts WHERE LOWER(project_name) = LOWER(?)').run(act.project_name).changes;
+          if (act.include_messages !== false) {
+            delMsgs += db.prepare('DELETE FROM messages WHERE LOWER(project_name) = LOWER(?)').run(act.project_name).changes;
+          }
+        }
+        executed.push({
+          type: 'delete_by_filter',
+          ok: true,
+          route: '#alerts',
+          summary: `Đã xóa theo bộ lọc: ${delAlerts} vướng mắc, ${delMsgs} tin nhắn.`,
         });
       } else if (act.type === 'delete_alert') {
         const target = findBestAlertByQuery(db, act.search_query || '', act.alert_id);
@@ -450,13 +499,15 @@ Danh sách action hợp lệ:
 1. { "type": "create_alert", "title": "string", "project_name": "string", "category": "Tiến độ"|"Chi phí"|"Chất lượng"|"Nhà thầu phụ"|"Nhà máy"|"Nhà cung cấp", "severity": "critical"|"high"|"medium"|"low", "delay_days": number, "owner": "string", "root_cause": "string", "impact": "string" }
 2. { "type": "update_alert", "alert_id": number, "search_query": "từ khóa nếu không có ID", "title": "tiêu đề mới (nếu sửa)", "project_name": "dự án mới (nếu đổi)", "category": "nhóm mới (nếu đổi)", "categories": ["..."], "status": "open"|"in_progress"|"resolved"|"dismissed", "severity": "critical"|"high"|"medium"|"low", "delay_days": number, "deadline": "YYYY-MM-DD", "owner": "string", "root_cause": "thay thế toàn bộ nội dung vướng mắc (nếu người dùng yêu cầu sửa nội dung)", "note": "bổ sung ghi chú mới", "impact": "tác động mới" }
 3. { "type": "delete_alert", "alert_id": number, "search_query": "string" }
-4. { "type": "merge_alerts", "keep_id": number, "merge_id": number, "new_title": "optional", "project_name": "optional" }
-5. { "type": "rename_project", "from_project": "tên cũ", "to_project": "tên mới" }
-6. { "type": "upsert_erp_item", "code": "mã ERP", "title": "string", "project_name": "string", "owner": "string", "planned_end_date": "YYYY-MM-DD", "progress_pct": number, "delay_days": number, "status": "on_track"|"at_risk"|"delayed"|"completed", "notes": "string" }
-7. { "type": "delete_erp_item", "code": "mã ERP" }
-8. { "type": "reconcile_channels" }
-9. { "type": "generate_plans", "alert_id": number, "search_query": "string" }
-10. { "type": "generate_report", "report_type": "daily"|"weekly" }
+4. { "type": "delete_older_than_days", "days": number, "scope": "all"|"alerts"|"messages"|"reports" }
+5. { "type": "delete_by_filter", "status": "resolved"|"dismissed"|"open", "channel": "zalo"|"gmail"|"erp", "project_name": "string" }
+6. { "type": "merge_alerts", "keep_id": number, "merge_id": number, "new_title": "optional", "project_name": "optional" }
+7. { "type": "rename_project", "from_project": "tên cũ", "to_project": "tên mới" }
+8. { "type": "upsert_erp_item", "code": "mã ERP", "title": "string", "project_name": "string", "owner": "string", "planned_end_date": "YYYY-MM-DD", "progress_pct": number, "delay_days": number, "status": "on_track"|"at_risk"|"delayed"|"completed", "notes": "string" }
+9. { "type": "delete_erp_item", "code": "mã ERP" }
+10. { "type": "reconcile_channels" }
+11. { "type": "generate_plans", "alert_id": number, "search_query": "string" }
+12. { "type": "generate_report", "report_type": "daily"|"weekly" }
 
 Trả về DUY NHẤT JSON:
 {
@@ -464,43 +515,52 @@ Trả về DUY NHẤT JSON:
   "actions": []
 }`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: JSON.stringify({
-                today: dateOffset(0),
-                current_data: contextSnapshot,
-                recent_chat: history.slice(-6),
-                user_message: userMessage,
-              }),
-            },
-          ],
+  const candidates = Array.from(new Set([model, ...GEMINI_FALLBACK_MODELS]));
+  let lastErr = null;
+  for (const m of candidates) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: JSON.stringify({
+                  today: dateOffset(0),
+                  current_data: contextSnapshot,
+                  recent_chat: history.slice(-6),
+                  user_message: userMessage,
+                }),
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
         },
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+      }),
+    });
 
-  if (!res.ok) {
-    const t = await res.text().catch(() => '');
-    throw new Error(`Gemini lỗi (${res.status}): ${t.slice(0, 180)}`);
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      lastErr = new Error(`Gemini (${m}) lỗi ${res.status}: ${t.slice(0, 180)}`);
+      if (res.status === 404 || res.status === 400) continue;
+      throw lastErr;
+    }
+    const data = await res.json();
+    const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!raw) throw new Error('Gemini không trả về dữ liệu');
+    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    const parsed = JSON.parse(cleaned);
+    parsed._model_used = m;
+    return parsed;
   }
-  const data = await res.json();
-  const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!raw) throw new Error('Gemini không trả về dữ liệu');
-  const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-  return JSON.parse(cleaned);
+  throw lastErr || new Error('Không gọi được Gemini API');
 }
 
 /**
@@ -546,7 +606,46 @@ function parseHeuristicChat(db, userMessage, snapshot) {
     };
   }
 
-  // 4. Delete ERP item or Alert(s): "Xóa #47 và #48" / "Xóa ERP PO26-3117"
+  // 4. Delete by age ("xóa khỏi app những thông tin đã quá 3 ngày" / "chỉ giữ lại 7 ngày gần nhất")
+  const olderDaysMatch = msg.match(/(?:quá|cũ hơn|trước|hơn)\s*(\d{1,3})\s*ngày/i);
+  const keepDaysMatch = msg.match(/(?:chỉ\s+)?giữ\s+lại[^.\n]{0,25}?(\d{1,3})\s*ngày/i);
+  if ((/(xóa|xoá|bỏ|dọn|lọc bỏ|ẩn)/i.test(msg) && olderDaysMatch) || keepDaysMatch) {
+    const days = Number((olderDaysMatch || keepDaysMatch)[1]);
+    const scope = /chỉ.*vướng mắc|chỉ.*cảnh báo/i.test(msg)
+      ? 'alerts'
+      : /chỉ.*tin nhắn|chỉ.*email/i.test(msg)
+        ? 'messages'
+        : 'all';
+    return {
+      reply: `Đã xóa toàn bộ thông tin cũ hơn ${days} ngày khỏi ứng dụng.`,
+      actions: [{ type: 'delete_older_than_days', days, scope }],
+    };
+  }
+
+  // 4b. Delete by filter ("xóa các mục đã xử lý", "xóa toàn bộ tin Zalo", "xóa dự án Chung")
+  if (/(xóa|xoá|bỏ|dọn)/i.test(msg)) {
+    if (/(đã xử lý|đã xong|hoàn thành)/i.test(msg) && ids.length === 0) {
+      return {
+        reply: 'Đã xóa toàn bộ các mục vướng mắc đã xử lý xong khỏi danh sách.',
+        actions: [{ type: 'delete_by_filter', status: 'resolved' }],
+      };
+    }
+    if (/(toàn bộ|tất cả)\s*(?:tin\s*)?(zalo|gmail|erp)/i.test(msg)) {
+      const ch = msg.match(/(zalo|gmail|erp)/i)[1].toLowerCase();
+      return {
+        reply: `Đã xóa toàn bộ dữ liệu từ kênh ${ch.toUpperCase()} trên app.`,
+        actions: [{ type: 'delete_by_filter', channel: ch }],
+      };
+    }
+    if (/(toàn bộ|tất cả|các mục)[^.\n]{0,25}dự án\s+chung/i.test(msg)) {
+      return {
+        reply: 'Đã xóa toàn bộ các mục thuộc nhóm dự án Chung.',
+        actions: [{ type: 'delete_by_filter', project_name: 'Chung' }],
+      };
+    }
+  }
+
+  // 4c. Delete ERP item or Alert(s): "Xóa #47 và #48" / "Xóa ERP PO26-3117"
   if (/^(xóa|xoá|bỏ|hủy)\b/i.test(msg)) {
     if (/\berp\b/i.test(msg)) {
       const codeMatch = msg.match(/\b((?:ERP|PO|ODC|WESTIN|SNS|DA)[A-Z0-9._-]{2,14})\b/i);
@@ -822,11 +921,13 @@ async function handleChatMessage(db, userText) {
 
   let engine = 'heuristic';
   let aiResult = null;
+  let geminiWarn = '';
   if (getSetting(db, 'gemini_api_key')) {
     try {
       aiResult = await callGeminiChat(db, text, snapshot, history);
-      if (aiResult && aiResult.reply) engine = 'gemini';
-    } catch {
+      if (aiResult && aiResult.reply) engine = aiResult._model_used || 'gemini';
+    } catch (err) {
+      geminiWarn = err.message || 'Lỗi kết nối Gemini API';
       engine = 'heuristic';
     }
   }
@@ -836,7 +937,10 @@ async function handleChatMessage(db, userText) {
   }
 
   const executedActions = await executeChatActions(db, aiResult.actions || []);
-  const replyText = String(aiResult.reply || 'Đã xử lý yêu cầu điều chỉnh trên app.');
+  let replyText = String(aiResult.reply || 'Đã xử lý yêu cầu điều chỉnh trên app.');
+  if (geminiWarn) {
+    replyText += `\n\n⚠️ *Lưu ý kỹ thuật:* ${geminiWarn} (hệ thống đã tự chuyển sang bộ lệnh cục bộ).`;
+  }
 
   const info = db
     .prepare("INSERT INTO chat_messages (role, content, actions_json, engine) VALUES ('assistant', ?, ?, ?)")

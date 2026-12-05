@@ -79,7 +79,7 @@ function renderMessageBubble(m) {
             : ''
         }
         <div class="chat-meta">
-          ${isUser ? 'Bạn' : m.engine === 'gemini' ? '✨ Gemini 3.5 Flash' : '🤖 Trợ lý OpsPulse'} · ${fmtTime(m.created_at)}
+          ${isUser ? 'Bạn' : m.engine && m.engine !== 'heuristic' ? `✨ ${esc(m.engine)}` : '🤖 Trợ lý OpsPulse'} · ${fmtTime(m.created_at)}
         </div>
       </div>
     </div>
@@ -207,10 +207,18 @@ export async function mountChatPanel(rootEl, ctx, { compact = false, onDataMutat
     submitText(inputEl.value);
   });
 
+  let isSending = false;
   inputEl.addEventListener('keydown', (e) => {
+    // Prevent macOS Vietnamese Telex/VNI IME composition Enter from splitting words!
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      submitText(inputEl.value);
+      if (!isSending) {
+        isSending = true;
+        submitText(inputEl.value).finally(() => {
+          isSending = false;
+        });
+      }
     }
   });
 

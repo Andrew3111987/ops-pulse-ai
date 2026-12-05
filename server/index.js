@@ -32,7 +32,7 @@ const {
   syncErpApi,
   getErpCsvTemplate,
 } = require('./services/erp-connector');
-const { analyzePendingData, reconcileAllChannels, generatePlansForAlert } = require('./services/ai-engine');
+const { analyzePendingData, reconcileAllChannels, generatePlansForAlert, testGeminiConnection } = require('./services/ai-engine');
 const { handleChatMessage, getChatHistory, clearChatHistory } = require('./services/chat-agent');
 const { generateReport, hydrateReport, exportReportCsv } = require('./services/report-service');
 
@@ -430,6 +430,12 @@ function createAppServer(options = {}) {
           forceReanalyzeRecent: Boolean(data.force_reanalyze_recent),
         });
         return sendJson(res, 200, result);
+      }
+
+      // Test Gemini API key & detect active Flash model
+      if (method === 'POST' && pathname === '/api/ai/test') {
+        const result = await testGeminiConnection(db);
+        return sendJson(res, result.ok ? 200 : 400, result);
       }
 
       // Full cross-channel reconciliation (Gmail <-> Zalo <-> ERP)

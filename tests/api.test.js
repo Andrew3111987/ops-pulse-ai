@@ -367,3 +367,35 @@ test('POST /api/chat/send edits title, project, category, merges duplicates, and
   alerts = (await api('/api/alerts')).json.items;
   assert.equal(alerts.find((a) => a.id === id1), undefined);
 });
+
+test('POST /api/chat/send deletes items older than N days ("xoá khỏi app những thông tin đã quá 3 ngày")', async () => {
+  // Insert an old message + alert from 10 days ago
+  const oldDate = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 19);
+  await api('/api/messages', {
+    method: 'POST',
+    body: JSON.stringify({
+      channel: 'gmail',
+      sender: 'old@alliancevn.com',
+      project_name: 'ODC Đồng Khởi (BRG)',
+      subject: 'Cảnh báo cũ 10 ngày trước',
+      content: 'Cảnh báo chậm tiến độ cũ 10 ngày trước cần dọn dẹp',
+      occurred_at: oldDate,
+      auto_analyze: true,
+    }),
+  });
+
+  const before = (await api('/api/alerts')).json.items;
+  assert.ok(before.some((a) => a.title.includes('Cảnh báo cũ 10 ngày trước')));
+
+  const pruneRes = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: 'xoá khỏi app những thông tin đã quá 3 ngày' }),
+  });
+  assert.equal(pruneRes.status, 200);
+  assert.equal(pruneRes.json.mutated, true);
+  assert.equal(pruneRes.json.message.actions[0].type, 'delete_older_than_days');
+  assert.equal(pruneRes.json.message.actions[0].ok, true);
+
+  const after = (await api('/api/alerts')).json.items;
+  assert.equal(after.some((a) => a.title.includes('Cảnh báo cũ 10 ngày trước')), false);
+});
