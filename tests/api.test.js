@@ -399,3 +399,47 @@ test('POST /api/chat/send deletes items older than N days ("xoá khỏi app nh�
   const after = (await api('/api/alerts')).json.items;
   assert.equal(after.some((a) => a.title.includes('Cảnh báo cũ 10 ngày trước')), false);
 });
+
+test('PATCH /api/alerts/:id edits all fields and DELETE /api/alerts?status=resolved purges resolved items', async () => {
+  const c1 = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: 'Thêm vướng mắc dự án Sailing Hạ Long: Chờ duyệt nghiệm thu tầng 2' }),
+  });
+  const id1 = c1.json.message.actions[0].alert_id;
+
+  const c2 = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({ message: 'Thêm vướng mắc dự án Oriental Q1: Đề nghị tạm ứng đợt 4' }),
+  });
+  const id2 = c2.json.message.actions[0].alert_id;
+
+  // Full edit via PATCH /api/alerts/:id
+  const patchRes = await api(`/api/alerts/${id1}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      title: 'Nghiệm thu tầng 2 Sailing Hạ Long (đã sửa)',
+      project_name: 'Sailing Hạ Long (25.328)',
+      category: 'Chất lượng',
+      categories: ['Chất lượng', 'Tiến độ'],
+      delay_days: 2,
+      owner: 'Trần Phương Mạnh',
+      status: 'resolved',
+    }),
+  });
+  assert.equal(patchRes.status, 200);
+  assert.equal(patchRes.json.item.title, 'Nghiệm thu tầng 2 Sailing Hạ Long (đã sửa)');
+  assert.equal(patchRes.json.item.status, 'resolved');
+
+  // Bulk delete resolved alerts
+  const purgeRes = await api('/api/alerts?status=resolved', { method: 'DELETE' });
+  assert.equal(purgeRes.status, 200);
+  assert.ok(purgeRes.json.deleted >= 1);
+
+  // Single delete remaining alert
+  const delOne = await api(`/api/alerts/${id2}`, { method: 'DELETE' });
+  assert.equal(delOne.status, 200);
+
+  const finalAlerts = (await api('/api/alerts')).json.items;
+  assert.equal(finalAlerts.find((a) => a.id === id1), undefined);
+  assert.equal(finalAlerts.find((a) => a.id === id2), undefined);
+});

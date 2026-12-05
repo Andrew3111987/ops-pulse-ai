@@ -183,7 +183,7 @@ function createAppServer(options = {}) {
     // Allow Chrome Extension & local tools to call APIs cleanly
     if (pathname.startsWith('/api/')) {
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Webhook-Secret, X-Zalo-Secret, X-ERP-Secret');
       if (method === 'OPTIONS') {
         res.writeHead(204);
@@ -324,30 +324,86 @@ function createAppServer(options = {}) {
         return sendJson(res, 200, { items, projects });
       }
 
-      // Update alert status / owner / severity
+      // Bulk delete alerts by status (e.g., DELETE /api/alerts?status=resolved)
+      if (method === 'DELETE' && pathname === '/api/alerts') {
+        const status = parsedUrl.searchParams.get('status') || '';
+        if (!['resolved', 'dismissed', 'open', 'in_progress', 'all'].includes(status)) {
+          return sendJson(res, 400, { error: 'Thiếu tham số status hợp lệ (resolved/dismissed/all)' });
+        }
+        const info =
+          status === 'all'
+            ? db.prepare('DELETE FROM alerts').run()
+            : db.prepare('DELETE FROM alerts WHERE status = ?').run(status);
+        return sendJson(res, 200, { ok: true, deleted: info.changes });
+      }
+
+      // Update alert (full editing: title, project, categories, severity, delay_days, owner, root_cause, impact, status)
       const alertMatch = pathname.match(/^\/api\/alerts\/(\d+)$/);
       if (method === 'PATCH' && alertMatch) {
         const alertId = Number(alertMatch[1]);
         const { data } = await readJsonBody(req);
         const existing = db.prepare('SELECT * FROM alerts WHERE id = ?').get(alertId);
-        if (!existing) return sendJson(res, 404, { error: 'Không tìm thấy cảnh báo' });
+        if (!existing) return sendJson(res, 404, { error: 'Không tìm thấy vướng mắc' });
 
+        const nextTitle = data.title !== undefined && String(data.title).trim() ? String(data.title).trim() : existing.title;
+        const nextProject = data.project_name !== undefined && String(data.project_name).trim() ? String(data.project_name).trim() : existing.project_name;
+        const nextCategory = data.category !== undefined && String(data.category).trim() ? String(data.category).trim() : existing.category;
+        let nextCats = existing.categories_json || '[]';
+        if (Array.isArray(data.categories) && data.categories.length) {
+          nextCats = JSON.stringify(data.categories);
+        } else if (data.category) {
+          let cur = [];
+          try { cur = JSON.parse(existing.categories_json || '[]'); } catch {}
+          if (!cur.includes(nextCategory)) cur.unshift(nextCategory);
+          nextCats = JSON.stringify(cur);
+        }
         const nextStatus = ['open', 'in_progress', 'resolved', 'dismissed'].includes(data.status)
           ? data.status
           : existing.status;
         const nextSev = ['critical', 'high', 'medium', 'low'].includes(data.severity)
           ? data.severity
           : existing.severity;
+        const nextDelay =
+          data.delay_days !== undefined && Number.isFinite(Number(data.delay_days))
+            ? Math.max(0, Number(data.delay_days))
+            : existing.delay_days;
+        const nextDeadline = data.deadline !== undefined ? String(data.deadline).trim() : existing.deadline;
+        const nextOwner = data.owner !== undefined ? String(data.owner).trim() : existing.owner;
+        const nextRootCause = data.root_cause !== undefined ? String(data.root_cause).trim() : existing.root_cause;
+        const nextImpact = data.impact !== undefined ? String(data.impact).trim() : existing.impact;
         const resolvedAt = nextStatus === 'resolved' ? new Date().toISOString().slice(0, 19) : existing.resolved_at;
 
         db.prepare(`
           UPDATE alerts
-          SET status = ?, severity = ?, owner = ?, resolved_at = ?
+          SET title = ?, project_name = ?, category = ?, categories_json = ?, status = ?, severity = ?,
+              delay_days = ?, deadline = ?, owner = ?, root_cause = ?, impact = ?, resolved_at = ?
           WHERE id = ?
-        `).run(nextStatus, nextSev, data.owner !== undefined ? String(data.owner) : existing.owner, resolvedAt, alertId);
+        `).run(
+          nextTitle,
+          nextProject,
+          nextCategory,
+          nextCats,
+          nextStatus,
+          nextSev,
+          nextDelay,
+          nextDeadline,
+          nextOwner,
+          nextRootCause,
+          nextImpact,
+          resolvedAt,
+          alertId
+        );
 
         const updated = db.prepare('SELECT * FROM alerts WHERE id = ?').get(alertId);
         return sendJson(res, 200, { item: updated });
+      }
+
+      // Delete a single alert
+      if (method === 'DELETE' && alertMatch) {
+        const alertId = Number(alertMatch[1]);
+        const info = db.prepare('DELETE FROM alerts WHERE id = ?').run(alertId);
+        if (info.changes === 0) return sendJson(res, 404, { error: 'Không tìm thấy vướng mắc' });
+        return sendJson(res, 200, { ok: true, deleted_id: alertId });
       }
 
       // Generate additional AI action plans for an alert
@@ -567,7 +623,7 @@ function createAppServer(options = {}) {
           replaceDemo: Boolean(data.replace_demo),
           mode: data.mode || 'plugin_bridge',
         });
-        const analysis = syncResult.ingested > 0 ? await analyzePendingData(db) : null;
+        const analysis = !data.skip_analyze ? await analyzePendingData(db) : null;
         return sendJson(res, 200, { ok: true, ...syncResult, analysis });
       }
 

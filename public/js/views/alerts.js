@@ -15,7 +15,11 @@ let currentFilter = { status: 'all', severity: 'all', category: 'all', project: 
 const expandedPlans = new Set();
 
 export async function renderAlerts(container, ctx) {
-  const { items, projects = [] } = await API.getAlerts(currentFilter);
+  const [{ items, projects = [] }, allAlertsRes] = await Promise.all([
+    API.getAlerts(currentFilter),
+    API.getAlerts({ status: 'resolved' }),
+  ]);
+  const resolvedCount = (allAlertsRes.items || []).length;
 
   container.innerHTML = `
     <div class="card mb-12" style="padding:12px 14px;">
@@ -45,7 +49,7 @@ export async function renderAlerts(container, ctx) {
             <option value="all" ${currentFilter.status === 'all' ? 'selected' : ''}>Tất cả trạng thái</option>
             <option value="open" ${currentFilter.status === 'open' ? 'selected' : ''}>Mới ghi nhận</option>
             <option value="in_progress" ${currentFilter.status === 'in_progress' ? 'selected' : ''}>Đang xử lý</option>
-            <option value="resolved" ${currentFilter.status === 'resolved' ? 'selected' : ''}>Đã khắc phục</option>
+            <option value="resolved" ${currentFilter.status === 'resolved' ? 'selected' : ''}>Đã khắc phục (${resolvedCount})</option>
           </select>
           <select class="select" id="filter-alert-severity">
             <option value="all" ${currentFilter.severity === 'all' ? 'selected' : ''}>Tất cả mức độ</option>
@@ -57,6 +61,11 @@ export async function renderAlerts(container, ctx) {
           <span style="font-size:12.5px;color:var(--text-soft);">Hiển thị <strong>${items.length}</strong> vướng mắc</span>
         </div>
         <div class="filter-group">
+          ${
+            resolvedCount > 0
+              ? `<button class="btn btn-danger-outline btn-sm" id="btn-purge-resolved" type="button">🧹 Xóa mục đã xử lý (${resolvedCount})</button>`
+              : ''
+          }
           <button class="btn btn-outline btn-sm" id="btn-reconcile-channels" type="button">🔄 Đối chiếu thực tế Gmail ↔ Zalo</button>
         </div>
       </div>
@@ -110,6 +119,21 @@ export async function renderAlerts(container, ctx) {
     }
   });
 
+  const purgeBtn = container.querySelector('#btn-purge-resolved');
+  if (purgeBtn) {
+    purgeBtn.addEventListener('click', async () => {
+      if (!window.confirm(`Xóa vĩnh viễn toàn bộ ${resolvedCount} mục vướng mắc đã xử lý xong khỏi danh sách?`)) return;
+      try {
+        const res = await API.deleteAlertsByStatus('resolved');
+        ctx.toast(`Đã xóa sạch ${res.deleted} mục đã xử lý xong.`, 'success');
+        await ctx.refreshSidebarBadge();
+        renderAlerts(container, ctx);
+      } catch (err) {
+        ctx.toast(err.message, 'error');
+      }
+    });
+  }
+
   // Delegate actions inside alerts list
   container.querySelector('#alerts-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-action]');
@@ -122,6 +146,15 @@ export async function renderAlerts(container, ctx) {
       if (action === 'alert-status') {
         await API.updateAlert(alertId, { status: btn.dataset.status });
         ctx.toast('Đã cập nhật trạng thái vướng mắc.', 'success');
+        await ctx.refreshSidebarBadge();
+        renderAlerts(container, ctx);
+      } else if (action === 'edit-alert') {
+        const target = items.find((x) => x.id === alertId);
+        if (target) openEditAlertModal(target, ctx, () => renderAlerts(container, ctx));
+      } else if (action === 'delete-alert') {
+        if (!window.confirm(`Xóa vướng mắc #${alertId} khỏi hệ thống?`)) return;
+        await API.deleteAlert(alertId);
+        ctx.toast(`Đã xóa vướng mắc #${alertId}.`, 'warn');
         await ctx.refreshSidebarBadge();
         renderAlerts(container, ctx);
       } else if (action === 'run-ai-plans') {
@@ -246,6 +279,7 @@ function renderAlertCard(a) {
           </div>
         </div>
         <div class="filter-group">
+          <button class="btn btn-outline btn-xs" data-action="edit-alert" data-alert-id="${a.id}" type="button">✏️ Sửa</button>
           ${
             a.status !== 'in_progress' && a.status !== 'resolved'
               ? `<button class="btn btn-outline btn-xs" data-action="alert-status" data-alert-id="${a.id}" data-status="in_progress">Nhận xử lý</button>`
@@ -256,6 +290,7 @@ function renderAlertCard(a) {
               ? `<button class="btn btn-success btn-xs" data-action="alert-status" data-alert-id="${a.id}" data-status="resolved">✓ Đã xử lý</button>`
               : `<button class="btn btn-outline btn-xs" data-action="alert-status" data-alert-id="${a.id}" data-status="open">Mở lại</button>`
           }
+          <button class="btn btn-danger-outline btn-xs" data-action="delete-alert" data-alert-id="${a.id}" type="button" title="Xóa vướng mắc này">🗑 Xóa</button>
         </div>
       </div>
 
@@ -342,6 +377,131 @@ function renderAlertCard(a) {
       }
     </div>
   `;
+}
+
+function openEditAlertModal(a, ctx, onSaved) {
+  const curCats = Array.isArray(a.categories) && a.categories.length ? a.categories : [a.category];
+  const allCats = ['Tiến độ', 'Chi phí', 'Chất lượng', 'Nhà thầu phụ', 'Nhà máy', 'Nhà cung cấp'];
+
+  ctx.openModal(
+    `Chỉnh sửa vướng mắc #${a.id}`,
+    `
+    <form id="edit-alert-form" class="form-grid">
+      <div class="form-field full">
+        <label class="form-label">Tiêu đề vướng mắc *</label>
+        <input class="input" name="title" required value="${esc(a.title)}" />
+      </div>
+      <div class="form-field">
+        <label class="form-label">Dự án</label>
+        <input class="input" name="project_name" value="${esc(a.project_name)}" />
+      </div>
+      <div class="form-field">
+        <label class="form-label">Nhóm chính</label>
+        <select class="select" name="category">
+          ${allCats.map((c) => `<option value="${esc(c)}" ${a.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-field full">
+        <label class="form-label">Gắn nhãn nhiều nhóm (nếu liên quan)</label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;">
+          ${allCats
+            .map(
+              (c) => `
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;">
+              <input type="checkbox" name="cat_tags" value="${esc(c)}" ${curCats.includes(c) ? 'checked' : ''} />
+              <span>${esc(c)}</span>
+            </label>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="form-field">
+        <label class="form-label">Mức độ</label>
+        <select class="select" name="severity">
+          <option value="critical" ${a.severity === 'critical' ? 'selected' : ''}>Nghiêm trọng</option>
+          <option value="high" ${a.severity === 'high' ? 'selected' : ''}>Cao</option>
+          <option value="medium" ${a.severity === 'medium' ? 'selected' : ''}>Trung bình</option>
+          <option value="low" ${a.severity === 'low' ? 'selected' : ''}>Thấp</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label class="form-label">Trạng thái</label>
+        <select class="select" name="status">
+          <option value="open" ${a.status === 'open' ? 'selected' : ''}>Mới ghi nhận</option>
+          <option value="in_progress" ${a.status === 'in_progress' ? 'selected' : ''}>Đang xử lý</option>
+          <option value="resolved" ${a.status === 'resolved' ? 'selected' : ''}>Đã khắc phục</option>
+          <option value="dismissed" ${a.status === 'dismissed' ? 'selected' : ''}>Đã bỏ qua</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label class="form-label">Số ngày chậm</label>
+        <input class="input" type="number" min="0" name="delay_days" value="${Number(a.delay_days || 0)}" />
+      </div>
+      <div class="form-field">
+        <label class="form-label">Người phụ trách</label>
+        <input class="input" name="owner" value="${esc(a.owner || '')}" />
+      </div>
+      <div class="form-field full">
+        <label class="form-label">Nội dung vướng mắc thực tế</label>
+        <textarea class="textarea" name="root_cause">${esc(a.root_cause || '')}</textarea>
+      </div>
+      <div class="form-field full">
+        <label class="form-label">Tác động dự án</label>
+        <textarea class="textarea" style="min-height:56px;" name="impact">${esc(a.impact || '')}</textarea>
+      </div>
+      <div class="form-field full" style="flex-direction:row;justify-content:space-between;gap:8px;">
+        <button type="button" class="btn btn-danger-outline" id="btn-modal-delete-alert">🗑 Xóa mục này</button>
+        <div class="filter-group">
+          <button type="button" class="btn btn-outline" id="btn-cancel-edit">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu điều chỉnh</button>
+        </div>
+      </div>
+    </form>
+  `
+  );
+
+  document.getElementById('btn-cancel-edit').addEventListener('click', ctx.closeModal);
+  document.getElementById('btn-modal-delete-alert').addEventListener('click', async () => {
+    if (!window.confirm(`Xóa vĩnh viễn vướng mắc #${a.id}?`)) return;
+    try {
+      await API.deleteAlert(a.id);
+      ctx.closeModal();
+      ctx.toast(`Đã xóa vướng mắc #${a.id}.`, 'warn');
+      await ctx.refreshSidebarBadge();
+      onSaved();
+    } catch (err) {
+      ctx.toast(err.message, 'error');
+    }
+  });
+  document.getElementById('edit-alert-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const fd = new FormData(form);
+    const catTags = Array.from(form.querySelectorAll('input[name="cat_tags"]:checked')).map((el) => el.value);
+    const primaryCat = fd.get('category');
+    if (primaryCat && !catTags.includes(primaryCat)) catTags.unshift(primaryCat);
+    try {
+      await API.updateAlert(a.id, {
+        title: fd.get('title'),
+        project_name: fd.get('project_name'),
+        category: primaryCat,
+        categories: catTags,
+        severity: fd.get('severity'),
+        status: fd.get('status'),
+        delay_days: Number(fd.get('delay_days') || 0),
+        owner: fd.get('owner'),
+        root_cause: fd.get('root_cause'),
+        impact: fd.get('impact'),
+      });
+      ctx.closeModal();
+      ctx.toast(`Đã lưu điều chỉnh cho vướng mắc #${a.id}.`, 'success');
+      await ctx.refreshSidebarBadge();
+      onSaved();
+    } catch (err) {
+      ctx.toast(err.message, 'error');
+    }
+  });
 }
 
 function openManualPlanModal(alertId, ctx, onSaved) {

@@ -165,11 +165,17 @@ function extractBodyFromPayload(payload) {
 function inferProjectFromText(text) {
   const s = String(text || '');
   if (/westin|26\.074/i.test(s)) return 'WESTIN-MUR (26.074)';
-  if (/sonasea|sns\s*nt|26041|26036|26\.036/i.test(s)) return 'Sonasea Nha Trang (26036/26041)';
-  if (/sailing|da23328/i.test(s)) return 'Sailing HL (DA23328)';
-  if (/(?:^|[^a-z0-9])odc(?:$|[^a-z0-9_])|odc_|đồng khởi|dong khoi|brg/i.test(s)) return 'ODC Đồng Khởi (BRG)';
+  if (/oriental\s*q1|25\.447|da\.?2447/i.test(s)) return 'Oriental Q1 (25.447)';
+  if (/cityland|25\.191/i.test(s)) return 'Villa Cityland (25.191)';
+  if (/cam\s*ranh/i.test(s)) return 'Sonasea Cam Ranh';
   if (/ballroom|vina\s*[-–]\s*vn/i.test(s)) return 'Sonasea Nha Trang (Ballroom)';
+  if (/sonasea|sns\s*nt|26041|26\.041|26036|26\.036/i.test(s)) return 'Sonasea Nha Trang (26036/26041)';
+  if (/sailing|25\.328|25328|da23328/i.test(s)) return 'Sailing Hạ Long (25.328)';
+  if (/(?:^|[^a-z0-9])odc(?:$|[^a-z0-9_])|odc_|đồng khởi|dong khoi|brg/i.test(s)) return 'ODC Đồng Khởi (BRG)';
+  if (/\bqnsv\b/i.test(s)) return 'Dự án QNSV';
   if (/sunny/i.test(s)) return 'Dự án SUNNY';
+  if (/da23100/i.test(s)) return 'Dự án DA23100';
+  if (/greensmart/i.test(s)) return 'Alliance - GreenSmart';
   if (/ptc\b/i.test(s)) return 'Nội bộ PTC / Ban QLDA';
   const m = s.match(/(?:dự án|gói thầu)\s*[:\-]?\s*([A-Za-zÀ-ỹ0-9 \-]{3,35})/i);
   if (m) return m[1].trim().replace(/[.,;!?]+$/, '');

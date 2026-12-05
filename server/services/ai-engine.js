@@ -653,8 +653,8 @@ async function analyzePendingData(db, { forceReanalyzeRecent = false, reconcileA
   const pendingMessages = reconcileAll
     ? db.prepare('SELECT * FROM messages ORDER BY occurred_at ASC').all()
     : forceReanalyzeRecent
-      ? db.prepare('SELECT * FROM messages ORDER BY occurred_at DESC LIMIT 35').all()
-      : db.prepare('SELECT * FROM messages WHERE analyzed = 0 ORDER BY occurred_at ASC LIMIT 50').all();
+      ? db.prepare('SELECT * FROM messages ORDER BY occurred_at DESC LIMIT 120').all()
+      : db.prepare('SELECT * FROM messages WHERE analyzed = 0 ORDER BY occurred_at ASC LIMIT 300').all();
 
   const delayedErp = db
     .prepare("SELECT * FROM erp_items WHERE status IN ('delayed', 'at_risk') ORDER BY delay_days DESC LIMIT 40")
