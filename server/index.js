@@ -33,6 +33,7 @@ const {
   getErpCsvTemplate,
 } = require('./services/erp-connector');
 const { analyzePendingData, reconcileAllChannels, generatePlansForAlert, testGeminiConnection } = require('./services/ai-engine');
+const { getAllPtcProceduresList } = require('./knowledge/ptc-procedures');
 const { handleChatMessage, getChatHistory, clearChatHistory } = require('./services/chat-agent');
 const { generateReport, hydrateReport, exportReportCsv } = require('./services/report-service');
 
@@ -492,6 +493,21 @@ function createAppServer(options = {}) {
       if (method === 'POST' && pathname === '/api/ai/test') {
         const result = await testGeminiConnection(db);
         return sendJson(res, result.ok ? 200 : 400, result);
+      }
+
+      // Alliance PTC Standard Operating Procedures Knowledge Base
+      if (method === 'GET' && pathname === '/api/knowledge/ptc') {
+        return sendJson(res, 200, {
+          organization: 'Alliance Construction & Fine Furniture — Phòng Thi công (PTC)',
+          sources: [
+            'QT-QLDA-01 (QĐ 10.11/2026/QĐ-BGĐ) — Quản lý Tiến độ Thi công Nội thất (BM-QLDA-01..18)',
+            'TC/QT-01 (Rev.02) — Quy trình Tổng thể Triển khai Thi công (TC/QT-01/M01..M27)',
+            'BCH-PHĐ-P.KSCP/QT/2026 (Rev.01) — Quy trình Quyết toán tạm TP/NCC 9 bước (BM-01..BM-06)',
+            'TC-QT-02, TC-QT-03, QT Đặt hàng Nhà máy (Rev.03), SD-QT-2026, MVL-QT-2026, TC-QT-QS',
+            'Google Drive PTC (01 MA TRACKING → 08 IPC REGISTER, Báo cáo vướng mắc 16h Thứ 5, RACI)',
+          ],
+          items: getAllPtcProceduresList(),
+        });
       }
 
       // Full cross-channel reconciliation (Gmail <-> Zalo <-> ERP)

@@ -61,6 +61,7 @@ export async function renderAlerts(container, ctx) {
           <span style="font-size:12.5px;color:var(--text-soft);">Hiển thị <strong>${items.length}</strong> vướng mắc</span>
         </div>
         <div class="filter-group">
+          <button class="btn btn-outline btn-sm" id="btn-view-ptc-sop" type="button">📘 Kho Quy trình PTC</button>
           ${
             resolvedCount > 0
               ? `<button class="btn btn-danger-outline btn-sm" id="btn-purge-resolved" type="button">🧹 Xóa mục đã xử lý (${resolvedCount})</button>`
@@ -116,6 +117,46 @@ export async function renderAlerts(container, ctx) {
       ctx.toast(err.message, 'error');
       btn.disabled = false;
       btn.textContent = '🔄 Đối chiếu thực tế Gmail ↔ Zalo';
+    }
+  });
+
+  container.querySelector('#btn-view-ptc-sop').addEventListener('click', async () => {
+    try {
+      const kb = await API.getPtcKnowledge();
+      ctx.openModal(
+        '📘 Kho Quy trình PTC Alliance (Cơ sở AI đề xuất phương án)',
+        `
+        <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
+          <strong>Nguồn quy trình đã tích hợp:</strong>
+          <ul style="margin:6px 0 0 18px;padding:0;">
+            ${(kb.sources || []).map((s) => `<li>${esc(s)}</li>`).join('')}
+          </ul>
+        </div>
+        <div class="stack" style="gap:10px;">
+          ${(kb.items || [])
+            .map(
+              (p) => `
+            <div style="border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--surface-subtle);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <strong style="color:var(--primary);font-size:14px;">${esc(p.category)}</strong>
+                <span class="badge badge-in_progress">${esc(p.sop_code)}</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-soft);margin-bottom:6px;">
+                <strong>Biểu mẫu:</strong> ${esc((p.forms || []).join(' · '))}
+              </div>
+              <ul style="margin:0 0 6px 18px;padding:0;font-size:12.5px;color:var(--text-muted);">
+                ${(p.escalation_rules || []).map((r) => `<li style="margin-bottom:4px;">${esc(r)}</li>`).join('')}
+              </ul>
+              <div style="font-size:11.5px;color:var(--erp);font-weight:600;">🎯 KPI: ${esc(p.kpi_targets || '')}</div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `
+      );
+    } catch (err) {
+      ctx.toast(err.message, 'error');
     }
   });
 
@@ -310,14 +351,14 @@ function renderAlertCard(a) {
       <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
         <div class="filter-group">
           <button class="btn btn-primary btn-xs" data-action="run-ai-plans" data-alert-id="${a.id}" type="button">
-            ✨ Chạy AI đề xuất phương án
+            ✨ Chạy AI đề xuất (theo Quy trình PTC)
           </button>
           ${
             plans.length > 0
               ? `<button class="btn btn-outline btn-xs" data-action="toggle-plans" data-alert-id="${a.id}" type="button">
                   ${showPlans ? `▲ Ẩn phương án (${plans.length})` : `💡 Xem phương án đã tạo (${plans.length})`}
                 </button>`
-              : '<span style="font-size:12px;color:var(--text-soft);">Phương án đang ẩn — bấm nút bên cạnh khi bạn cần AI đề xuất.</span>'
+              : '<span style="font-size:12px;color:var(--text-soft);">Đang ẩn — bấm nút bên cạnh để AI đề xuất chuẩn QT-QLDA-01 & QT-2026 PTC.</span>'
           }
         </div>
         <button class="btn btn-outline btn-xs" data-action="add-manual-plan" data-alert-id="${a.id}" type="button">+ Thêm phương án thủ công</button>

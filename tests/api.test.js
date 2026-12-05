@@ -443,3 +443,22 @@ test('PATCH /api/alerts/:id edits all fields and DELETE /api/alerts?status=resol
   assert.equal(finalAlerts.find((a) => a.id === id1), undefined);
   assert.equal(finalAlerts.find((a) => a.id === id2), undefined);
 });
+
+test('GET /api/knowledge/ptc and AI action plans strictly follow Alliance PTC procedures (QT-QLDA-01 & QT-2026)', async () => {
+  const kbRes = await api('/api/knowledge/ptc');
+  assert.equal(kbRes.status, 200);
+  assert.equal(kbRes.json.items.length, 6);
+
+  // Create a subcontractor delay issue and generate on-demand PTC plans
+  const createRes = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({
+      message: 'Thêm vướng mắc dự án Sonasea Nha Trang: Nhà thầu phụ VINA-VN thiếu nhân lực thi công Ballroom, chậm 6 ngày, mức Nghiêm trọng',
+    }),
+  });
+  const alertId = createRes.json.message.actions[0].alert_id;
+  const planRes = await api(`/api/alerts/${alertId}/generate-plans`, { method: 'POST', body: '{}' });
+  assert.equal(planRes.status, 200);
+  const allText = JSON.stringify(planRes.json.plans);
+  assert.ok(/QT-QLDA-01|QT\/2026|BM-01|BM-02|BM-06/i.test(allText), 'Expected official Alliance PTC procedure & form codes in generated plans');
+});

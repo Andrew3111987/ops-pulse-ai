@@ -9,6 +9,7 @@ const {
   generatePlansForAlert,
   reconcileAllChannels,
 } = require('./ai-engine');
+const { PTC_PROCEDURES, getAllPtcProceduresList } = require('../knowledge/ptc-procedures');
 const { generateReport } = require('./report-service');
 
 function normalizeAscii(str) {
@@ -487,8 +488,8 @@ async function callGeminiChat(db, userMessage, contextSnapshot, history) {
   const model = getSetting(db, 'gemini_model', 'gemini-3.5-flash') || 'gemini-3.5-flash';
   if (!apiKey) return null;
 
-  const systemPrompt = `Bạn là Trợ lý Điều hành Dự án AI của OpsPulse AI (ngành xây dựng & nội thất).
-Bạn có TOÀN QUYỀN ĐỌC và ĐIỀU CHỈNH trực tiếp thông tin trên ứng dụng theo yêu cầu bằng tiếng Việt của người dùng!
+  const systemPrompt = `Bạn là Trợ lý Điều hành Dự án AI của OpsPulse AI cho Phòng Thi công (PTC) Công ty Alliance.
+Bạn nắm vững toàn bộ Quy trình PTC Alliance (QT-QLDA-01, TC/QT-01, BCH-PHĐ-P.KSCP/QT/2026 Quyết toán tạm 9 bước, SD-QT-2026, MVL-QT-2026, TC-QT-02/03, hệ thống biểu mẫu BM-QLDA-01..18 và BM-01..06) và có TOÀN QUYỀN ĐỌC / ĐIỀU CHỈNH trực tiếp thông tin trên ứng dụng theo yêu cầu tiếng Việt!
 
 QUY TẮC:
 - Khi người dùng yêu cầu thêm, sửa tiêu đề, sửa nội dung vướng mắc, đổi dự án, chuyển nhóm (trong 6 nhóm: Tiến độ, Chi phí, Chất lượng, Nhà thầu phụ, Nhà máy, Nhà cung cấp), sửa số ngày trễ, đổi phụ trách, đổi mức độ, đánh dấu đã xử lý, XÓA mục rác, GỘP 2 mục trùng, đổi tên dự án hàng loạt, sửa/xóa ERP, đối chiếu lại Gmail-Zalo, đề xuất phương án hoặc tạo báo cáo -> BẮT BUỘC điền đầy đủ mảng "actions" để hệ thống thực thi ngay trên app!
@@ -570,6 +571,20 @@ function parseHeuristicChat(db, userMessage, snapshot) {
   const msg = String(userMessage || '').trim();
   const lower = msg.toLowerCase();
   const ids = extractAllIds(msg);
+
+  // 0. Direct PTC SOP / procedure inquiry
+  if (/(quy trình|biểu mẫu|quyết toán tạm|thang xử lý|cảnh báo mức|ptc\b|qt-qlda|bm-0|bm-qlda)/i.test(msg) && !/^(thêm|tạo|sửa|đổi|xóa|xoá|gộp|cập nhật)/i.test(msg)) {
+    const matchedCat = ISSUE_CATEGORIES.find((c) => lower.includes(c.toLowerCase()));
+    const list = matchedCat ? [{ category: matchedCat, ...PTC_PROCEDURES[matchedCat] }] : getAllPtcProceduresList();
+    const lines = [
+      '📘 **Quy trình chuẩn Phòng Thi công (PTC) — Alliance:**',
+      '',
+      ...list.map((p) =>
+        `• **${p.category}** (${p.sop_code}):\n  - Biểu mẫu: ${p.forms.slice(0, 4).join(', ')}\n  - Trọng tâm: ${p.escalation_rules[0]}`
+      ),
+    ];
+    return { reply: lines.join('\n'), actions: [] };
+  }
 
   // 1. Reconcile Gmail <-> Zalo
   if (/(đối chiếu lại|đồng bộ lại)\s*(gmail|zalo|đa kênh)/i.test(msg)) {

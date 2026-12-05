@@ -53,6 +53,7 @@ const API = {
   sendChat: (message) =>
     API.request('/api/chat/send', { method: 'POST', body: JSON.stringify({ message }) }),
   clearChat: () => API.request('/api/chat/clear', { method: 'POST', body: '{}' }),
+  getPtcKnowledge: () => API.request('/api/knowledge/ptc'),
   getReports: (type = '') =>
     API.request(`/api/reports${type ? '?type=' + encodeURIComponent(type) : ''}`),
   generateReport: (reportType, date = '') =>

@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { getSetting, dateOffset } = require('../db');
+const { getRelevantPtcContext } = require('../knowledge/ptc-procedures');
 
 const ISSUE_CATEGORIES = [
   'Tiến độ',
@@ -499,33 +500,40 @@ function saveAlertRecord(db, alertData, engineUsed) {
 
 function buildHeuristicPlans(alert) {
   const cat = alert.category || 'Tiến độ';
-  const owner = alert.owner || 'Quản lý dự án / Chỉ huy trưởng';
+  const delay = Number(alert.delay_days || 0);
+  const ptc = getRelevantPtcContext(alert);
+  const escLevel = ptc.escalation;
+  const owner = alert.owner || 'PM / Chỉ huy trưởng (SM)';
+  const isRepeat3 = /lần 3|22 ngày|bỏ ngang|chưa tăng thêm/i.test(`${alert.title} ${alert.root_cause}`);
 
   if (cat === 'Nhà máy') {
     return [
       {
-        title: `Làm việc trực tiếp GĐ Nhà máy chốt lịch sản xuất tăng ca & chia đợt giao cho ${alert.project_name}`,
+        title: `[QT-QLDA-01 ${escLevel.level}] Chốt tải xưởng (1 ngày), tách lô đủ vật tư xuất cuốn chiếu & cập nhật ERP (${alert.project_name})`,
         strategy_type: 'Khắc phục tức thời',
         steps: [
-          'Đối chiếu ngay danh mục hạng mục đang kẹt tại nhà máy, tách riêng nhóm đã đủ vật tư/vải để xuất xưởng cuốn chiếu trước.',
-          'Đặt mã hạng mục phát sinh lên hệ thống ERP trong ngày để bộ phận Kế hoạch nhà máy (PC NM) chốt định mức & ưu tiên dây chuyền.',
-          'Thiết lập báo cáo sản lượng nhà máy hằng ngày lúc 17h00 trên nhóm Zalo dự án cho tới khi giao đủ hàng.',
+          `Ghi nhận ngay vào Nhật ký vướng mắc BM-QLDA-09 & Báo cáo đặt hàng NM (16h). Yêu cầu FM xác nhận tải xưởng trong 01 ngày theo Mục 6.4e QT-QLDA-01 và cập nhật trạng thái lên hệ thống ERP + 05 PRODUCTION TRACKING.`,
+          `Tách riêng nhóm hạng mục đã đủ vật tư/vải để xưởng sản xuất & xuất kho cuốn chiếu trước (kiểm QC 100% theo BM-QLDA-04); với phần vượt tải hoặc trễ > 3 ngày, PM lập Recovery Plan trong 48h và giao Phòng Mua hàng thuê xưởng vệ tinh / gia công ngoài.`,
+          `Đặt lịch xe vận chuyển trước ≥ 48h, kiểm nhận tại công trường theo BM-QLDA-15 (lập biên bản thiếu/lỗi trong 24h) và đối chiếu mặt bằng sẵn sàng của SM trước khi xuất xưởng.`,
         ],
-        assignee: owner,
+        assignee: `PM (${owner}) & Quản lý Sản xuất (FM) · PC theo dõi`,
         target_date: dateOffset(1),
-        expected_impact: 'Mở khóa giao hàng cuốn chiếu trong 48 giờ, thu hẹp độ trễ so với mốc bàn giao CĐT.',
+        expected_impact: `Mở khóa xuất xưởng cuốn chiếu trong 48h theo QT-QLDA-01 (${escLevel.level}), bảo vệ mốc giao hàng CĐT.`,
         priority: 'P1',
       },
       {
-        title: 'Phương án gia công hỗ trợ ngoài / điều phối vật tư song song',
-        strategy_type: 'Điều chỉnh nguồn lực',
+        title: '[TC/QT-01 & QT Đặt hàng NM Rev.03] Khóa hồ sơ VO/mẫu vật liệu thay thế & báo cáo BGĐ (nếu trễ > 5 ngày)',
+        strategy_type: delay > 5 ? 'Leo thang lãnh đạo' : 'Điều chỉnh nguồn lực',
         steps: [
-          'Rà soát các cấu kiện có thể gia công ngoài hoặc đổi sang vật liệu có sẵn được CĐT/KTK phê duyệt để rút ngắn thời gian sản xuất.',
-          'Chốt mốc kiểm tra trung gian sau 72 giờ với Ban Giám đốc nếu nhà máy không đạt sản lượng cam kết.',
+          `Kiểm tra đủ 4 điều kiện sản xuất (Bản vẽ A/B BM-QLDA-13, Mẫu duyệt BM-QLDA-03, QS xác nhận KL, VO đã ký BM-QLDA-06) — tuân thủ "Không chữ ký – Không sản xuất" đối với hạng mục phát sinh.`,
+          `Nếu kẹt vải/vật tư đầu vào dài ngày, NM & PVT báo ngay PM/PD trình CĐT phương án vật liệu tương đương có sẵn (kèm bảng so sánh thông số) hoặc bảo lưu quyền gia hạn EOT (gửi văn bản CĐT trong 03 ngày theo BM-QLDA-11).`,
+          delay > 5
+            ? 'Do trễ > 5 ngày (Cảnh báo Mức 3 QT-QLDA-01), PM báo cáo trực tiếp GĐTC/BGĐ trong 24h để điều phối nguồn lực cấp Công ty và làm việc trực tiếp với CĐT.'
+            : 'Cập nhật lịch xuất xưởng mới vào Kế hoạch cuốn chiếu 2 tuần (Look-ahead thứ Sáu) và BM-QLDA-05 hằng ngày trước 17h30.',
         ],
-        assignee: 'Giám đốc Dự án & PC Nhà máy',
-        target_date: dateOffset(3),
-        expected_impact: 'Ngăn trượt mốc bàn giao tổng thể cho Chủ đầu tư.',
+        assignee: 'PM, FM, PVT & GĐTC (khi Mức 3)',
+        target_date: dateOffset(2),
+        expected_impact: 'Đảm bảo đúng pháp lý hồ sơ VO/EOT và chấm dứt rủi ro dừng dây chuyền tại nhà máy.',
         priority: 'P2',
       },
     ];
@@ -534,29 +542,30 @@ function buildHeuristicPlans(alert) {
   if (cat === 'Nhà thầu phụ') {
     return [
       {
-        title: `Siết quân số nhà thầu phụ & kích hoạt tổ đội hỗ trợ trừ thanh toán (${alert.project_name})`,
-        strategy_type: 'Điều chỉnh nguồn lực',
+        title: `[QT-QLDA-01 Mục 6.5 & QT-2026 QTT] Lập BM-01 ghi nhận vi phạm & phát hành công văn cảnh báo ${isRepeat3 ? 'lần 3 (BM-03)' : 'lần 1–2 (BM-02)'} (${alert.project_name})`,
+        strategy_type: 'Khắc phục tức thời',
         steps: [
-          'Gửi văn bản cảnh báo chính thức yêu cầu nhà thầu phụ bổ sung đủ quân số tối thiểu trong vòng 24 giờ.',
-          'Duy trì nhân công hỗ trợ của BCH để giữ đường găng thi công, lập biên bản xác nhận khối lượng & chi phí nhân công hỗ trợ hằng ngày để khấu trừ thanh toán NTP.',
-          'Kiểm đếm quân số đầu ca (08h00) và cuối ca (17h00) báo cáo trực tiếp trên nhóm Zalo công trường.',
+          `Bước 1 (BM-01): SM/BCH lập Biên bản hiện trường ghi nhận chính xác quân số thực tế (< 80% cam kết) / tỷ lệ hoàn thành kế hoạch tuần PPC (< 80%), tập hợp đầy đủ chứng cứ (ảnh hiện trường có dấu ngày, nhật ký công trường, PO/HĐ, tiến độ cam kết).`,
+          `Bước 2–3 (${isRepeat3 ? 'BM-03' : 'BM-02'}): BCH gửi email/công văn cảnh báo chính thức cho Thầu phụ (Cc: PHĐ, P.KSCP/PVT, P.GĐTC/GĐTC) yêu cầu tăng đủ nhân lực trong 48 giờ; nếu PPC < 80% 2 tuần liên tiếp thì PM tạm giữ thanh toán đợt kế tiếp (BM-QLDA-18).`,
+          `Nếu BCH phải bố trí nhân công hỗ trợ giữ đường găng: lập biên bản xác nhận khối lượng & chi phí nhân công hỗ trợ hằng ngày có chữ ký xác nhận để khấu trừ trực tiếp vào thanh toán của TP theo TC/QT-01.`,
         ],
-        assignee: owner,
+        assignee: `PM & CHT/SM (${owner}) · Cc: PHĐ, P.KSCP, P.GĐTC/GĐTC`,
         target_date: dateOffset(1),
-        expected_impact: 'Đảm bảo tiến độ thi công thực tế không bị đứng chờ nhà thầu phụ yếu năng lực.',
+        expected_impact: 'Tạo đủ hồ sơ pháp lý chuẩn Alliance (BM-01/02/03), buộc TP tăng quân trong 48h và bảo vệ tiến độ công trường.',
         priority: 'P1',
       },
       {
-        title: 'Chuẩn bị tổ đội thay thế dự phòng nếu NTP không cải thiện sau 48 giờ',
+        title: '[BCH-PHĐ-P.KSCP/QT/2026 Bước 2.2 → Bước 9] Chuẩn bị Quyết toán tạm & Cắt giảm khối lượng giao TP mới / BCH tự thực hiện',
         strategy_type: 'Leo thang lãnh đạo',
         steps: [
-          'Chốt hạn 48 giờ đánh giá sản lượng thực tế của nhà thầu phụ.',
-          'Trình Ban Giám đốc phương án cắt chuyển phần khối lượng còn lại sang tổ đội liên kết để bảo vệ tiến độ bàn giao.',
+          `Gửi ngay Đơn hàng khối lượng dang dở dự kiến (BM-06) về P.KSCP (Cc: PHĐ, P.GĐTC/GĐTC) sau cảnh báo lần 2 để P.KSCP chuẩn bị sẵn danh sách 3 TP thay thế trong 04 PROCUREMENT TRACKING.`,
+          `PM/CHT + QS phối hợp P.KSCP & PHĐ lập Bảng KL Quyết toán tạm (BM-05), kiểm tra giá trị còn lại của TP có đủ chịu phạt vi phạm HĐ (12% giá trị QTT) + chi phí phát sinh thay thế, rồi trình P.GĐTC/GĐTC phê duyệt (Bước 4–5).`,
+          `Sau khi duyệt: BCH gửi thông báo cắt KL ấn định hạn phản hồi & bàn giao mặt bằng (Bước 6); PHĐ phát hành công văn chính thức và P.KSCP ký PO cho TP mới hoặc bàn giao ngân sách cho BCH tự thi công (Bước 8–9).`,
         ],
-        assignee: 'Giám đốc Thi công',
+        assignee: 'PM, QS, P.KSCP, PHĐ → Trình P.GĐTC/GĐTC phê duyệt',
         target_date: dateOffset(3),
-        expected_impact: 'Triệt tiêu rủi ro vỡ tiến độ khu vực trọng điểm.',
-        priority: 'P2',
+        expected_impact: 'Chủ động cắt khối lượng đúng quy trình 9 bước, thu hồi đủ chi phí phát sinh & phạt 12%, không vỡ mốc bàn giao.',
+        priority: isRepeat3 ? 'P1' : 'P2',
       },
     ];
   }
@@ -564,28 +573,28 @@ function buildHeuristicPlans(alert) {
   if (cat === 'Nhà cung cấp') {
     return [
       {
-        title: `Thúc giao hàng khẩn với NCC & chốt lịch cấp vật tư cuốn chiếu (${alert.project_name})`,
+        title: `[QT-QLDA-01 Mục 6.4e & TC-QT-02] Đôn đốc giao hàng cuốn chiếu trên BM-QLDA-14 & phát hành cảnh báo NCC (${alert.project_name})`,
         strategy_type: 'Khắc phục tức thời',
         steps: [
-          'Liên hệ trực tiếp quản lý kinh doanh của NCC trong hôm nay để chốt ngày giờ giao cụ thể từng mã vật tư/mẫu còn thiếu.',
-          'Ưu tiên giao trước các mã vật tư đang chặn đường găng thi công hoặc chặn sản xuất tại nhà máy.',
-          'Cập nhật bảng đối chiếu số lượng yêu cầu – đã cấp – còn thiếu lên ERP và nhóm Zalo Cung ứng.',
+          `PVT/Phòng Mua hàng cập nhật ngay trạng thái đơn hàng vào BM-QLDA-14 & 03 MATERIAL PROCUREMENT PLAN, báo PC ghi vào Nhật ký vướng mắc BM-QLDA-09 (mục cần xử lý trong 24h).`,
+          `Làm việc trực tiếp với quản lý NCC chốt lịch giao cuốn chiếu ưu tiên trước các mã hàng đang chặn đường găng thi công/sản xuất (đảm bảo vật tư về kho trước ngày cần ≥ 03 ngày và đặt dự phòng 3–5% cùng lô).`,
+          `Nếu NCC chậm quá mốc cam kết (lần 2–3): phát hành công văn cảnh báo theo BM-02/BM-03 (Cc: PHĐ, PVT, P.GĐTC/GĐTC) và đối chiếu điều khoản phạt chậm giao trên PO; khi hàng về kiểm nhận ngay theo BM-QLDA-15 (lập biên bản thiếu/lỗi trong 24h).`,
         ],
-        assignee: owner,
+        assignee: `PVT / Mua hàng (${owner}) · PC theo dõi BM-QLDA-14`,
         target_date: dateOffset(1),
-        expected_impact: 'Giải phóng ngay điểm nghẽn vật tư cho công trường và nhà máy.',
+        expected_impact: 'Giải phóng vật tư đường găng ngay trong 24–48h, đưa tỷ lệ giao đúng hạn về KPI ≥ 95%.',
         priority: 'P1',
       },
       {
-        title: 'Mở NCC dự phòng cấp 2 cho các mã hàng chậm giao',
-        strategy_type: 'Phòng ngừa tái diễn',
+        title: '[BCH-PHĐ-P.KSCP/QT/2026 & TC-QT-02] Kích hoạt NCC dự phòng từ danh sách 3 báo giá & chốt vật liệu tương đương (VE)',
+        strategy_type: 'Điều chỉnh nguồn lực',
         steps: [
-          'Chuẩn bị sẵn báo giá & mẫu thay thế tương đương (VE) từ NCC thứ 2 để trình CĐT khi NCC chính không giữ cam kết.',
-          'Áp dụng điều khoản phạt chậm giao theo PO/hợp đồng đã ký.',
+          `Gửi biểu mẫu BM-06 (khối lượng còn thiếu) về PVT để kích hoạt NCC cấp 2 từ danh sách NCC đã duyệt / 3 báo giá cạnh tranh.`,
+          `Với vật tư nhập khẩu/long-lead bị trễ ngoài kiểm soát: lập bảng so sánh thông số kỹ thuật + đơn giá vật liệu tương đương (BM-QLDA-03) trình CĐT duyệt chuyển đổi, đồng thời phát hành thông báo bảo lưu EOT nếu CĐT chậm duyệt mẫu > 10 ngày.`,
         ],
-        assignee: 'Phòng Cung ứng / Mua hàng',
-        target_date: dateOffset(4),
-        expected_impact: 'Giảm rủi ro phụ thuộc đơn nguồn cho giai đoạn hoàn thiện.',
+        assignee: 'Trưởng phòng Vật tư (PVT) & PM',
+        target_date: dateOffset(3),
+        expected_impact: 'Loại bỏ rủi ro đứt gãy nguồn cung đơn lẻ, giữ vững tiến độ Look-ahead 2 tuần.',
         priority: 'P2',
       },
     ];
@@ -594,16 +603,16 @@ function buildHeuristicPlans(alert) {
   if (cat === 'Chất lượng') {
     return [
       {
-        title: `Chốt mẫu vật liệu / Artwork / Spec trình duyệt trong 24 giờ (${alert.project_name})`,
+        title: `[QT-QLDA-01 Mục 6.2/6.3/Bước 6 & SD/MVL-QT-2026] Chốt hồ sơ trình duyệt (SD/Mẫu) hoặc xử lý Defect 100% trong 48–72h (${alert.project_name})`,
         strategy_type: 'Khắc phục tức thời',
         steps: [
-          'Tổ chức đối chiếu trực tiếp giữa bộ phận Cung ứng – Đấu thầu – QHTK/CĐT để thống nhất mã duyệt VE, spec kỹ thuật và đơn giá tham chiếu.',
-          'Yêu cầu NCC gửi ngay bản mẫu thật + bom màu/chứng từ còn thiếu trước hạn chót đã chốt.',
-          'Ghi nhận biên bản chốt mẫu gửi lại qua Gmail để làm căn cứ đặt sản xuất ngay, không chờ chỉnh sửa kéo dài.',
+          `Với Shop Drawing / Mẫu vật liệu: cập nhật ngay trạng thái vào BM-QLDA-13 (01 MA TRACKING / 02 SD TRACKING); kiểm tra 3 lớp nội bộ (SD → Trưởng nhóm KT → PM), sửa trình lại trong 02 ngày (trạng thái B) hoặc 03 ngày (trạng thái C) kèm bảng so sánh VE & đơn giá tham chiếu nếu CĐT hỏi giá.`,
+          `Với Mẫu duyệt: chuẩn bị đủ 03 bộ mẫu đối chứng có tem & chữ ký (CĐT – Công trường – Xưởng/NCC) theo BM-QLDA-03; nếu CĐT chậm phản hồi quá 05 ngày (SD) hoặc 10 ngày (Mẫu) → gửi văn bản nhắc ngay & ghi BM-QLDA-09 để làm căn cứ EOT.`,
+          `Với Defect / Punch List tại công trường: QA/QC & SM lập danh mục lỗi theo BM-QLDA-07 / TC/QT-01/M25, cử đội thợ chuyên trách khắc phục dứt điểm 100% trong 48–72h, nghiệm thu cuốn chiếu từng căn theo BM-QLDA-17 & khóa phòng bảo vệ thành phẩm.`,
         ],
-        assignee: owner,
-        target_date: dateOffset(1),
-        expected_impact: 'Mở khóa khâu duyệt mẫu/chất lượng để chuyển ngay sang sản xuất và thi công.',
+        assignee: `QA/QC, PTK & SM (${owner})`,
+        target_date: dateOffset(2),
+        expected_impact: 'Mở khóa duyệt SD/Mẫu đúng SLA (2–3 ngày) và đóng 100% Punch List/Defect trong 72 giờ theo KPI QT-QLDA-01.',
         priority: 'P1',
       },
     ];
@@ -612,16 +621,16 @@ function buildHeuristicPlans(alert) {
   if (cat === 'Chi phí') {
     return [
       {
-        title: `Phân loại thứ tự ưu tiên 1-2-3 & trình ký duyệt tạm ứng khẩn (${alert.project_name})`,
+        title: `[QT-QLDA-01 Bước 5 & TC-QT-QS] Chốt hồ sơ VO/EOT trong 24–48h & sắp xếp thứ tự ưu tiên tạm ứng 1–2–3 (${alert.project_name})`,
         strategy_type: 'Khắc phục tức thời',
         steps: [
-          'Bổ sung ngay cột thứ tự ưu tiên (1: lương công nhân/tổ đội đường găng, 2: vật tư gấp, 3: nhà thầu khác) gửi Phòng Kế toán.',
-          'Trình ký bản scan/điện tử trước đối với các khoản lương tuần gấp để kịp giải ngân giữ quân số thi công.',
-          'Cập nhật tình trạng duyệt & ngày dự kiến chi lên bảng theo dõi chung giữa BCH và Phòng Kế toán.',
+          `Đối với Phát sinh (VO): PM & QS lập ngay Phiếu BM-QLDA-06, đánh giá đủ 02 yếu tố Chi phí + Thời gian gia hạn (EOT) trong 24–48h, cập nhật lên hệ thống ERP (TC-QT-QS) & 07 VO SUMMARY; tuân thủ "Không chữ ký – Không thi công" trừ khi có chỉ đạo văn bản của GĐTC.`,
+          `Đối với Hồ sơ Tạm ứng / Thanh toán (FORM ĐNTU-GIAI CHI-ĐNTT & 08 IPC REGISTER): bổ sung cột thứ tự ưu tiên 1–2–3 (1: lương công nhân/tổ đội đường găng, 2: vật tư gấp, 3: nhà thầu khác) gửi PKT & trình ký bản scan khẩn nếu liên quan lương tuần.`,
+          `Đảm bảo tạm ứng không vượt tiến độ thực tế đã nghiệm thu; các VO chờ CĐT duyệt quá 05 ngày đưa ngay vào BM-QLDA-09 và Báo cáo vướng mắc 16h Thứ 5.`,
         ],
-        assignee: owner,
+        assignee: `PM, QS (${owner}) · Phối hợp P.KSCP & PKT`,
         target_date: dateOffset(1),
-        expected_impact: 'Đảm bảo dòng tiền kịp thời cho đội thi công, tránh đình trệ công trường.',
+        expected_impact: 'Giải phóng dòng tiền đúng thứ tự ưu tiên, bảo vệ pháp lý chi phí phát sinh & EOT với CĐT.',
         priority: 'P1',
       },
     ];
@@ -629,16 +638,20 @@ function buildHeuristicPlans(alert) {
 
   return [
     {
-      title: `Tăng ca bù tiến độ & thiết lập mốc kiểm soát 48 giờ (${alert.project_name})`,
-      strategy_type: 'Khắc phục tức thời',
+      title: `[QT-QLDA-01 ${escLevel.level}] Kích hoạt cơ chế xử lý lệch tiến độ & lập Recovery Plan (${alert.project_name})`,
+      strategy_type: delay > 5 ? 'Leo thang lãnh đạo' : 'Khắc phục tức thời',
       steps: [
-        'Rà soát đường găng và tái phân bổ nhân lực sang hạng mục đang chậm.',
-        'Lập kế hoạch tăng ca 2–3 buổi tối hoặc cuối tuần để thu hồi số ngày chậm.',
-        'Báo cáo tiến độ thực tế theo ca trên nhóm Zalo và đồng bộ lại hạn hoàn thành trên ERP.',
+        `Ghi nhận ngay vào Nhật ký vướng mắc BM-QLDA-09 (có người xử lý & hạn trong 24h) và cập nhật Ma trận căn/phòng BM-QLDA-10; đưa vào Báo cáo tổng hợp ngày trước 08h30 sáng (BM-QLDA-05).`,
+        delay > 5
+          ? 'Áp dụng Cảnh báo Mức 3 (trễ > 5 ngày): PM báo cáo trực tiếp BGĐ/GĐTC trong 24h để huy động nguồn lực cấp Công ty, phê duyệt Recovery Plan (tăng ca đêm, 2–3 ca, bổ sung TP/xưởng vệ tinh) và làm việc với CĐT.'
+          : delay >= 3
+            ? 'Áp dụng Cảnh báo Mức 2 (trễ 3–5 ngày): PM phát hành Thông báo cảnh báo tiến độ, họp khẩn các bộ phận trong 24h và lập Recovery Plan hoàn chỉnh trong 48h; PC theo dõi hằng ngày.'
+            : 'Áp dụng Cảnh báo Mức 1 (trễ 1–2 ngày): SM/FM tự điều phối tăng ca, bổ sung nhân sự trong quyền hạn và bù xong tiến độ ngay trong tuần.',
+        `Nếu có yếu tố chậm trễ từ CĐT/TVGS/nhà thầu khác: tập hợp bằng chứng ảnh/email và gửi văn bản thông báo CĐT trong vòng 03 ngày để bảo lưu quyền gia hạn EOT (BM-QLDA-11); chỉ Re-baseline (Rev.01+) khi được phê duyệt chính thức.`,
       ],
-      assignee: owner,
-      target_date: dateOffset(2),
-      expected_impact: `Thu hồi tiến độ chậm (${alert.delay_days || 2} ngày) trong tuần này.`,
+      assignee: escLevel.owner,
+      target_date: dateOffset(delay >= 3 ? 2 : 1),
+      expected_impact: `Thực hiện đúng thang cảnh báo ${escLevel.level} của QT-QLDA-01, kéo SPI về mục tiêu ≥ 0,95.`,
       priority: 'P1',
     },
   ];
@@ -929,25 +942,38 @@ async function generatePlansForAlert(db, alertId) {
   let plans = null;
   let engineUsed = 'heuristic';
 
+  const ptcContext = getRelevantPtcContext({
+    ...alert,
+    categories: JSON.parse(alert.categories_json || '[]'),
+  });
+
   if (getSetting(db, 'gemini_api_key')) {
     try {
-      const systemPrompt = `Bạn là Giám đốc Dự án / PMO cấp cao ngành xây dựng & hoàn thiện nội thất tại Việt Nam.
-Dựa vào vướng mắc thực tế đã đối chiếu từ Gmail/Zalo/ERP dưới đây, hãy đề xuất 2 phương án xử lý KHẢ THI, CỤ THỂ, THỰC CHIẾN bằng tiếng Việt (1 phương án xử lý tức thời 24-48h, 1 phương án điều chỉnh nguồn lực/phòng ngừa).
-Trả về JSON theo schema:
+      const systemPrompt = `Bạn là Phó Phòng Thi công / Giám đốc Dự án của Công ty TNHH Xây Dựng và Nội Thất Cao Cấp Alliance.
+BẮT BUỘC đề xuất 2 phương án xử lý KHẢ THI, CỤ THỂ bằng tiếng Việt TUÂN THỦ CHẶT CHẼ Quy trình Phòng Thi công (PTC) của Alliance được cung cấp trong trường "alliance_ptc_procedures" (trích dẫn đúng mã quy trình QT-QLDA-01, TC/QT-01, BCH-PHĐ-P.KSCP/QT/2026, đúng mã biểu mẫu BM-01..BM-06, BM-QLDA-03..18, đúng thang cảnh báo Mức 1/2/3, đúng bộ phận chủ trì & Cc PHĐ/P.KSCP/PVT/P.GĐTC/GĐTC, đúng thời hạn 24h/48h/72h/03 ngày).
+Trả về DUY NHẤT JSON theo schema:
 {
   "action_plans": [
     {
-      "title": "string",
+      "title": "string (ghi rõ [Mã Quy trình PTC] ở đầu tiêu đề)",
       "strategy_type": "Khắc phục tức thời"|"Điều chỉnh nguồn lực"|"Leo thang lãnh đạo"|"Phòng ngừa tái diễn",
-      "steps": ["bước 1", "bước 2", "bước 3"],
-      "assignee": "string",
+      "steps": ["bước 1 nêu rõ biểu mẫu & bộ phận", "bước 2", "bước 3"],
+      "assignee": "string (đúng vai trò RACI Alliance: PM/SM/PC/FM/PVT/P.KSCP/PHĐ/GĐTC)",
       "target_days_from_now": number,
       "expected_impact": "string",
       "priority": "P1"|"P2"|"P3"
     }
   ]
 }`;
-      const res = await callGeminiJson(db, systemPrompt, JSON.stringify({ alert, related_messages: relatedMessages }));
+      const res = await callGeminiJson(
+        db,
+        systemPrompt,
+        JSON.stringify({
+          alert,
+          alliance_ptc_procedures: ptcContext,
+          related_messages: relatedMessages,
+        })
+      );
       if (Array.isArray(res?.action_plans) && res.action_plans.length) {
         plans = res.action_plans;
         engineUsed = 'gemini';
