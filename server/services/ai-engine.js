@@ -146,8 +146,18 @@ function extractCleanIssueSummary(rawText, subject = '') {
 
   // Deduplicate accidental repeated phrases from nested DOM copy
   const uniqueLines = Array.from(new Set(meaningful));
-  const joined = uniqueLines.join(' ').replace(/\s+/g, ' ').trim();
-  if (joined.length >= 20) return joined.slice(0, 380);
+  let joined = uniqueLines.join(' ').replace(/\s+/g, ' ').trim();
+
+  // Preserve key details from extracted email attachments when present
+  const attIdx = String(rawText || '').indexOf('📎 FILE ĐÍNH KÈM');
+  if (attIdx !== -1) {
+    const attSnippet = String(rawText).slice(attIdx).replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (attSnippet && !joined.includes('📎 FILE ĐÍNH KÈM')) {
+      joined = joined ? `${joined.slice(0, 260)} | ${attSnippet}` : attSnippet;
+    }
+  }
+
+  if (joined.length >= 20) return joined.slice(0, 480);
   return String(subject || rawText || '').replace(/\s+/g, ' ').trim().slice(0, 320);
 }
 
@@ -672,7 +682,47 @@ function buildFidicAndPmpPlans(alert) {
   ];
 }
 
-function buildHeuristicPlans(alert) {
+function buildAiTacticalPlan(alert, relatedMessages = []) {
+  const proj = alert.project_name || 'Dự án';
+  const cat = alert.category || 'Tiến độ';
+  const delay = Number(alert.delay_days || 0);
+  const owner = alert.owner || 'PM / CHT';
+  const shortTitle = String(alert.title || '').slice(0, 95);
+  const hasAttachmentEvidence = relatedMessages.some((m) => String(m.content || '').includes('📎 FILE ĐÍNH KÈM'));
+  const hasZaloEvidence = relatedMessages.some((m) => m.channel === 'zalo');
+
+  const tacticalMoveByCat = {
+    'Nhà máy': `Tách ngay danh mục "${shortTitle}" thành 2 nhóm: (A) cấu kiện đã đủ vật tư đẩy chạy tăng ca xuất xưởng trong 24–48h để công trường có việc ngay; (B) cấu kiện kẹt nguyên liệu chốt phương án gia công ngoài/đổi mã tương đương ngay trong cuộc gọi 15 phút với FM & PVT.`,
+    'Nhà thầu phụ': `Gọi điện & họp nóng trực tiếp 15 phút với Giám đốc Nhà thầu phụ ngay hôm nay: đặt "tối hậu thư mềm" — giữ nguyên khối lượng nếu bổ sung đủ quân trong 24h, ngược lại BCH kích hoạt đội thợ dự phòng vào làm song song ngay sáng mai để không mất thêm ngày đường găng.`,
+    'Nhà cung cấp': `Tách đơn hàng theo mức ưu tiên lắp đặt: yêu cầu NCC giao gấp phần hàng đang có sẵn tại kho ngay trong 24h (hoặc Alliance tự điều xe lấy trực tiếp), đồng thời hỏi giá song song 02 NCC dự phòng để chốt ngay phương án thay thế nếu lô nhập khẩu trượt lịch.`,
+    'Chất lượng': `Tổ chức buổi chốt trực tiếp 1-1 tại hiện trường/mock-up với TVGS & CĐT thay vì chờ luân chuyển email qua lại; mang sẵn 02 phương án mẫu/biện pháp để ký duyệt tại chỗ, giải tỏa ngay nút thắt thi công.`,
+    'Chi phí': `Áp dụng chiến thuật "tách đôi hồ sơ": tách riêng phần khối lượng/hạng mục đã rõ ràng gửi đề nghị giải ngân ngay trong ngày để giữ dòng tiền cho tổ đội đường găng, phần đơn giá/VO còn tranh luận đưa vào phiên họp thương lượng riêng cuối tuần.`,
+    'Tiến độ': `Rà soát nhanh đường găng trong 30 phút để tìm "lối đi vòng" (workaround): đảo trình tự thi công các khu/phòng đã sạch mặt bằng cho tổ đội vào làm cuốn chiếu ngay trong khi chờ gỡ vướng mắc "${shortTitle}".`,
+  };
+
+  const quickMessageTemplate = `Soạn sẵn tin nhắn Zalo/Email chốt hạn gửi ${owner} & các bên liên quan: "[${proj}] Vướng mắc: ${shortTitle}${delay ? ` (đang trễ ${delay} ngày)` : ''}. Đề nghị xác nhận phương án xử lý & mốc hoàn thành cụ thể trước 17h00 hôm nay để BCH điều phối mặt bằng/nguồn lực."`;
+
+  const syncStep =
+    hasAttachmentEvidence || hasZaloEvidence
+      ? `Đối chiếu chéo dữ liệu thực tế từ ${hasAttachmentEvidence ? 'file đính kèm email' : 'email gốc'}${hasZaloEvidence ? ' + tin nhắn Zalo hiện trường' : ''} và cập nhật chốt kết quả trực tiếp vào OpsPulse AI (qua khung Chat AI) lúc 17h30 hằng ngày để Ban Lãnh đạo theo dõi.`
+      : `Mở nhóm trao đổi nhanh 15 phút giữa PM – ${cat === 'Nhà máy' ? 'FM' : cat === 'Nhà cung cấp' ? 'PVT' : 'SM/QS'}, chốt 01 đầu mối chịu trách nhiệm duy nhất và cập nhật tiến độ gỡ vướng vào 17h30 mỗi ngày cho đến khi đóng dứt điểm.`;
+
+  return {
+    title: `[AI Đề xuất Thực chiến] Giải pháp xử lý nhanh & kịch bản điều phối trực tiếp (${proj})`,
+    strategy_type: delay >= 3 ? 'Khắc phục tức thời' : 'Điều chỉnh nguồn lực',
+    steps: [
+      tacticalMoveByCat[cat] || tacticalMoveByCat['Tiến độ'],
+      quickMessageTemplate,
+      syncStep,
+    ],
+    assignee: `PM & ${owner} (Điều phối trực tiếp)`,
+    target_date: dateOffset(1),
+    expected_impact: `Gỡ nút thắt thực tế ngay trong 24–48h bằng giải pháp linh hoạt ngoài khuôn mẫu, giảm tối đa thời gian chờ đợi qua lại (${proj}).`,
+    priority: 'P1',
+  };
+}
+
+function buildHeuristicPlans(alert, relatedMessages = [], mode = 'all') {
   const cat = alert.category || 'Tiến độ';
   const delay = Number(alert.delay_days || 0);
   const ptc = getRelevantPtcContext(alert);
@@ -680,6 +730,7 @@ function buildHeuristicPlans(alert) {
   const owner = alert.owner || 'PM / Chỉ huy trưởng (SM)';
   const isRepeat3 = /lần 3|22 ngày|bỏ ngang|chưa tăng thêm/i.test(`${alert.title} ${alert.root_cause}`);
   const [fidicPlan, pmpPlan] = buildFidicAndPmpPlans(alert);
+  const aiTacticalPlan = buildAiTacticalPlan(alert, relatedMessages);
 
   let ptcPrimaryPlan;
   if (cat === 'Nhà máy') {
@@ -772,7 +823,11 @@ function buildHeuristicPlans(alert) {
     };
   }
 
-  return [ptcPrimaryPlan, fidicPlan, pmpPlan];
+  if (mode === 'ptc') return [ptcPrimaryPlan];
+  if (mode === 'fidic') return [fidicPlan];
+  if (mode === 'pmp') return [pmpPlan];
+  if (mode === 'ai') return [aiTacticalPlan];
+  return [ptcPrimaryPlan, fidicPlan, pmpPlan, aiTacticalPlan];
 }
 
 /**
@@ -1047,7 +1102,10 @@ async function reconcileAllChannels(db) {
  * ON-DEMAND AI Action Plan generation — called ONLY when the user explicitly clicks
  * "Chạy AI đề xuất phương án" for a specific issue!
  */
-async function generatePlansForAlert(db, alertId) {
+async function generatePlansForAlert(db, alertId, { mode = 'all' } = {}) {
+  const normalizedMode = ['all', 'ptc', 'fidic', 'pmp', 'ai'].includes(String(mode || '').toLowerCase())
+    ? String(mode).toLowerCase()
+    : 'all';
   const alert = db.prepare('SELECT * FROM alerts WHERE id = ?').get(alertId);
   if (!alert) {
     throw Object.assign(new Error('Không tìm thấy vướng mắc'), { statusCode: 404 });
@@ -1067,17 +1125,26 @@ async function generatePlansForAlert(db, alertId) {
 
   if (getSetting(db, 'gemini_api_key')) {
     try {
-      const systemPrompt = `Bạn là Phó Phòng Thi công / Chuyên gia Quản lý Hợp đồng FIDIC & PMP (PMI PMBOK®) của Công ty TNHH Xây Dựng và Nội Thất Cao Cấp Alliance.
-BẮT BUỘC đề xuất đúng 3 phương án xử lý KHẢ THI, CỤ THỂ bằng tiếng Việt tương ứng 3 trụ cột trong "alliance_ptc_procedures":
+      const modeInstructions = {
+        all: `BẮT BUỘC đề xuất đúng 4 phương án xử lý KHẢ THI, CỤ THỂ bằng tiếng Việt tương ứng 4 góc nhìn:
 - Phương án 1 (P1): Chuẩn Quy trình nội bộ PTC Alliance (trích rõ [Quy trình PTC · QT-QLDA-01 / TC/QT-01 / BCH-PHĐ-P.KSCP/QT/2026], đúng biểu mẫu BM-01..06, BM-QLDA-03..18, đúng thang Mức 1/2/3 & RACI).
 - Phương án 2 (P1/P2): Chuẩn Quản lý Hợp đồng FIDIC (trích rõ [FIDIC Sub-Clause ...]: bảo lưu EOT & Notice of Claim 28 ngày / Time-Bar, Contemporary Records, TIA, Notice to Correct 15.1, Back-charge 2.5, Variation 13.1–13.3, VE 13.2, Vesting Certificate 14.5, Taking-Over 10.1...).
 - Phương án 3 (P2): Chuẩn Quản lý Dự án PMP / PMBOK® (trích rõ [PMP / PMBOK®]: Crashing vs Fast-Tracking trên đường găng CPM, EVM SPI/CPI, Make-or-Buy Analysis, Integrated Change Control, 5 Whys / Pareto 80-20, Cost of Quality, Risk Register).
+- Phương án 4 (P1): Phương án AI Đề xuất Thực chiến & Linh hoạt (bắt đầu bằng [AI Đề xuất Thực chiến]): tổng hợp sắc bén từ dữ liệu thực tế của sự vụ (email, file đính kèm, Zalo, con số/hạn chót cụ thể), đưa ra lối đi vòng (workaround) nhanh gọn, chiến thuật đàm phán trực tiếp và mẫu tin nhắn/email chốt hạn có thể dùng ngay.`,
+        ptc: `BẮT BUỘC đề xuất đúng 1 phương án chuyên sâu theo Chuẩn Quy trình nội bộ PTC Alliance (bắt đầu bằng [Quy trình PTC ...], trích rõ QT-QLDA-01 / TC/QT-01 / QT-2026, biểu mẫu BM-01..06 / BM-QLDA-03..18 và thang Mức 1/2/3).`,
+        fidic: `BẮT BUỘC đề xuất đúng 1 phương án chuyên sâu theo Quản lý Hợp đồng FIDIC (bắt đầu bằng [FIDIC Sub-Clause ...], bảo vệ pháp lý EOT/Time-Bar 28 ngày, Notice to Correct, Back-charge, Variation, Value Engineering, IPC).`,
+        pmp: `BẮT BUỘC đề xuất đúng 1 phương án chuyên sâu theo Tiêu chuẩn Quản lý Dự án PMP / PMBOK® (bắt đầu bằng [PMP / PMBOK®], áp dụng CPM Crashing/Fast-Tracking, EVM, Make-or-Buy, CCB, 5 Whys/Pareto, Risk Register).`,
+        ai: `BẮT BUỘC đề xuất đúng 1 phương án thực chiến & sáng tạo riêng của AI (bắt đầu bằng [AI Đề xuất Thực chiến]): phân tích thẳng vào dữ liệu thực tế từ email, file đính kèm và Zalo của vướng mắc này để đưa ra giải pháp gỡ nút thắt nhanh nhất trong 24–48h, chiến thuật đàm phán thực tế và mẫu thông điệp chốt hạn có thể gửi ngay (không bị rập khuôn vào biểu mẫu cứng).`,
+      };
+
+      const systemPrompt = `Bạn là Phó Phòng Thi công / Chuyên gia Quản lý Hợp đồng FIDIC & PMP (PMI PMBOK®) và Cố vấn Điều hành Dự án của Công ty TNHH Xây Dựng và Nội Thất Cao Cấp Alliance.
+${modeInstructions[normalizedMode]}
 
 Trả về DUY NHẤT JSON theo schema:
 {
   "action_plans": [
     {
-      "title": "string (bắt đầu bằng [Quy trình PTC ...], [FIDIC ...], hoặc [PMP / PMBOK®])",
+      "title": "string (bắt đầu bằng [Quy trình PTC ...], [FIDIC ...], [PMP / PMBOK®], hoặc [AI Đề xuất Thực chiến])",
       "strategy_type": "Khắc phục tức thời"|"Điều chỉnh nguồn lực"|"Leo thang lãnh đạo"|"Phòng ngừa tái diễn",
       "steps": ["bước 1 cụ thể", "bước 2 cụ thể", "bước 3 cụ thể"],
       "assignee": "string (vai trò RACI Alliance: PM/SM/PC/FM/PVT/P.KSCP/PHĐ/GĐTC)",
@@ -1092,6 +1159,7 @@ Trả về DUY NHẤT JSON theo schema:
         systemPrompt,
         JSON.stringify({
           alert,
+          mode: normalizedMode,
           alliance_ptc_procedures: ptcContext,
           related_messages: relatedMessages,
         })
@@ -1106,7 +1174,7 @@ Trả về DUY NHẤT JSON theo schema:
   }
 
   if (!plans) {
-    plans = buildHeuristicPlans(alert);
+    plans = buildHeuristicPlans(alert, relatedMessages, normalizedMode);
   }
 
   const stmt = db.prepare(`

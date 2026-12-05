@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { getSetting, setSetting } = require('../db');
+const { extractAttachmentText } = require('../utils/attachment-parser');
 
 const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -134,10 +135,136 @@ async function ensureFreshAccessToken(db) {
   return data.access_token;
 }
 
+function decodeBase64UrlBuffer(str) {
+  if (!str) return Buffer.alloc(0);
+  const base64 = str.replace(/-/g, '+').replace(/_/g, '/');
+  return Buffer.from(base64, 'base64');
+}
+
 function decodeBase64Url(str) {
   if (!str) return '';
-  const base64 = str.replace(/-/g, '+').replace(/_/g, '/');
-  return Buffer.from(base64, 'base64').toString('utf8');
+  return decodeBase64UrlBuffer(str).toString('utf8');
+}
+
+const NOISE_SENDER_RX =
+  /noreply@|no-reply@|donotreply@|mailer-daemon|newsletter@|marketing@|promo@|notifications@|updates@|google\.com|accounts\.google|render\.com|github\.com|linkedin\.com|facebookmail|tiktok|shopee|lazada|tiki\.vn|grab\.com|agoda|booking\.com|vietjet|canva\.com|udemy|coursera|figma\.com|notion\.so|slack\.com|zoom\.us|apple\.com|microsoft\.com/i;
+
+const NOISE_SUBJECT_RX =
+  /khuyến mãi|giảm giá|ưu đãi|voucher|flash sale|mã xác thực|verification code|security alert|cảnh báo bảo mật|đăng nhập mới|new sign-?in|newsletter|unsubscribe|hóa đơn điện tử grab|shopee|lazada/i;
+
+const ALLIANCE_OR_PROJECT_RX =
+  /alliancevn\.com|alliance\s*erp|\bodc\b|odc_|đồng khởi|dong khoi|brg|westin|26\.074|sailing|25\.328|25328|da23328|sonasea|sns\s*nt|26041|26\.041|26036|26\.036|ballroom|vina\s*[-–]\s*vn|oriental\s*q1|25\.447|da\.?2447|cityland|25\.191|cam\s*ranh|\bqnsv\b|sunny|da23100|greensmart|\bptc\b|\bbch\b|\bbmd\b/i;
+
+const WORK_KEYWORDS_RX =
+  /dự án|tiến độ|vướng mắc|chậm|trễ|quá hạn|nghiệm thu|bản vẽ|shop\s*drawing|\bsd\b|trình mẫu|mẫu vật|vật tư|nhà máy|xưởng|nhà thầu|thầu phụ|\bntp\b|nhà cung cấp|\bncc\b|\bboq\b|\bvo\b|\bipc\b|\beot\b|quyết toán|tạm ứng|thanh toán|giải ngân|hợp đồng|\bpo\d|\bpo\b|giao hàng|xuất xưởng|sản xuất|chất lượng|punch\s*list|snag|defect|biên bản|báo cáo|thi công|lắp đặt|bàn giao|công trình|công trường|tvgs|chủ đầu tư|\bcđt\b|báo giá|đơn giá|phát sinh|nhân lực|artwork|bom màu|mẫu gạch|sàn gỗ|vải bọc|thảm|sơn pu|fidic|hồ sơ|kế hoạch|cảnh báo|khắc phục|lịch họp|biên bản họp/i;
+
+const WORK_ATTACHMENT_EXT_RX = /\.(xlsx|xls|xlsm|docx|doc|pdf|csv|tsv|dwg|dxf|mpp|pptx|ppt|txt)$/i;
+
+/**
+ * Filter out non-project noise (ads, newsletters, OTPs, personal unrelated emails)
+ * while strictly keeping ALL Alliance, ERP, project, vendor, factory & document emails.
+ */
+function shouldKeepProjectEmail({ sender = '', subject = '', body = '', attachments = [] }) {
+  const from = String(sender || '');
+  const subj = String(subject || '');
+  const text = String(body || '');
+  const attNames = (Array.isArray(attachments) ? attachments : [])
+    .map((a) => String(a?.name || a?.filename || ''))
+    .filter(Boolean);
+
+  // Always keep Alliance internal / ERP emails
+  if (/alliancevn\.com|alliance\s*erp/i.test(`${from} ${subj}`)) {
+    return { keep: true, reason: 'alliance_domain' };
+  }
+
+  // Reject automated marketing, OTP, social, dev platform alerts
+  if (NOISE_SENDER_RX.test(from) || NOISE_SUBJECT_RX.test(subj)) {
+    return { keep: false, reason: 'noise_sender_or_subject' };
+  }
+
+  const combined = `${from} ${subj} ${text.slice(0, 1500)} ${attNames.join(' ')}`;
+  if (ALLIANCE_OR_PROJECT_RX.test(combined)) {
+    return { keep: true, reason: 'project_match' };
+  }
+  if (WORK_KEYWORDS_RX.test(combined)) {
+    return { keep: true, reason: 'work_keyword_match' };
+  }
+  if (attNames.some((n) => WORK_ATTACHMENT_EXT_RX.test(n))) {
+    return { keep: true, reason: 'work_attachment_match' };
+  }
+
+  return { keep: false, reason: 'unrelated_email' };
+}
+
+/**
+ * Normalize & parse attachment list from Apps Script or OAuth Gmail API.
+ */
+function processEmailAttachments(rawAttachments = []) {
+  if (!Array.isArray(rawAttachments) || rawAttachments.length === 0) return [];
+  const results = [];
+  for (const att of rawAttachments.slice(0, 8)) {
+    if (!att) continue;
+    const name = String(att.name || att.filename || 'file_dinh_kem').trim();
+    const contentType = String(att.content_type || att.contentType || att.mimeType || '').trim();
+    let size = Number(att.size || 0);
+    let extractedText = String(att.extracted_text || att.text || '').trim();
+
+    if (!extractedText && att.content_base64) {
+      try {
+        const buf = Buffer.from(String(att.content_base64), 'base64');
+        if (!size) size = buf.length;
+        extractedText = extractAttachmentText(name, buf, contentType);
+      } catch {
+        extractedText = '';
+      }
+    } else if (!extractedText && Buffer.isBuffer(att.buffer)) {
+      if (!size) size = att.buffer.length;
+      extractedText = extractAttachmentText(name, att.buffer, contentType);
+    }
+
+    extractedText = extractedText.replace(/\s+/g, ' ').trim().slice(0, 1400);
+    results.push({
+      name,
+      content_type: contentType,
+      size,
+      has_text: Boolean(extractedText),
+      extracted_text: extractedText,
+    });
+  }
+  return results;
+}
+
+function formatAttachmentsBlock(attachments = []) {
+  if (!attachments.length) return '';
+  const lines = [`📎 FILE ĐÍNH KÈM (${attachments.length}):`];
+  for (const att of attachments) {
+    const sizeLabel = att.size > 0 ? ` (${Math.max(1, Math.round(att.size / 1024))} KB)` : '';
+    if (att.extracted_text) {
+      lines.push(`• ${att.name}${sizeLabel}: ${att.extracted_text.slice(0, 900)}`);
+    } else {
+      lines.push(`• ${att.name}${sizeLabel} [Đã ghi nhận file đính kèm]`);
+    }
+  }
+  return lines.join('\n').slice(0, 3200);
+}
+
+function collectAttachmentParts(payload, out = []) {
+  if (!payload) return out;
+  if (payload.filename && (payload.body?.attachmentId || payload.body?.data)) {
+    out.push({
+      filename: payload.filename,
+      mimeType: payload.mimeType || '',
+      size: Number(payload.body?.size || 0),
+      attachmentId: payload.body?.attachmentId || '',
+      inlineData: payload.body?.data || '',
+    });
+  }
+  if (Array.isArray(payload.parts)) {
+    for (const part of payload.parts) {
+      collectAttachmentParts(part, out);
+    }
+  }
+  return out;
 }
 
 function extractBodyFromPayload(payload) {
@@ -200,7 +327,11 @@ function cleanEmailBody(raw) {
   return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 3000);
 }
 
-function ingestGmailBatch(db, emails = [], { connectedEmail = '', replaceDemo = false, mode = 'plugin_bridge' } = {}) {
+function ingestGmailBatch(
+  db,
+  emails = [],
+  { connectedEmail = '', replaceDemo = false, mode = 'plugin_bridge', skipFilter = false } = {}
+) {
   if (connectedEmail) {
     setSetting(db, 'gmail_connected_email', connectedEmail);
   }
@@ -213,13 +344,40 @@ function ingestGmailBatch(db, emails = [], { connectedEmail = '', replaceDemo = 
       (external_id, channel, sender, group_or_thread, project_name, subject, content, occurred_at, raw_json, analyzed)
     VALUES (?, 'gmail', ?, ?, ?, ?, ?, ?, ?, 0)
   `);
+  const selectExistingStmt = db.prepare('SELECT id, content, raw_json FROM messages WHERE external_id = ?');
+  const upgradeAttStmt = db.prepare(
+    'UPDATE messages SET content = ?, project_name = ?, raw_json = ?, analyzed = 0 WHERE id = ?'
+  );
 
   let ingested = 0;
+  let filteredOut = 0;
+  let updatedWithAttachments = 0;
+  let attachmentsParsed = 0;
+
   for (const e of emails) {
     const subject = String(e.subject || '(Không có tiêu đề)').trim();
     const sender = String(e.sender || e.from || 'Unknown').trim();
-    const content = cleanEmailBody(e.content || e.body || '');
-    if (!content && !subject) continue;
+    const rawBody = cleanEmailBody(e.content || e.body || '');
+    const rawAtts = Array.isArray(e.attachments) ? e.attachments : [];
+    if (!rawBody && !subject && !rawAtts.length) continue;
+
+    if (!skipFilter) {
+      const check = shouldKeepProjectEmail({
+        sender,
+        subject,
+        body: rawBody,
+        attachments: rawAtts,
+      });
+      if (!check.keep) {
+        filteredOut++;
+        continue;
+      }
+    }
+
+    const parsedAtts = processEmailAttachments(rawAtts);
+    attachmentsParsed += parsedAtts.length;
+    const attBlock = formatAttachmentsBlock(parsedAtts);
+    const fullContent = [rawBody, attBlock].filter(Boolean).join('\n\n').slice(0, 6200);
 
     let occurredAt = e.occurred_at || '';
     if (!occurredAt && e.date) {
@@ -234,8 +392,32 @@ function ingestGmailBatch(db, emails = [], { connectedEmail = '', replaceDemo = 
     const extId =
       e.external_id ||
       `gmail_sync_${crypto.createHash('sha1').update(`${sender}|${subject}|${occurredAt}`).digest('hex').slice(0, 20)}`;
-    const project = e.project_name || inferProjectFromText(`${subject} ${content}`);
+    const project = e.project_name || inferProjectFromText(`${subject} ${fullContent}`);
     const thread = e.group_or_thread || `Gmail (${connectedEmail || 'inbox'})`;
+
+    const attMeta = parsedAtts.map((a) => ({
+      name: a.name,
+      content_type: a.content_type,
+      size: a.size,
+      has_text: a.has_text,
+      excerpt: a.extracted_text.slice(0, 220),
+    }));
+    const rawJson = JSON.stringify({
+      from: sender,
+      date: e.date || occurredAt,
+      account: connectedEmail,
+      attachments: attMeta,
+    });
+
+    const existing = selectExistingStmt.get(extId);
+    if (existing) {
+      // Upgrade previously synced email if it now includes attachment details
+      if (parsedAtts.length > 0 && !String(existing.content || '').includes('📎 FILE ĐÍNH KÈM')) {
+        upgradeAttStmt.run(fullContent, project, rawJson, existing.id);
+        updatedWithAttachments++;
+      }
+      continue;
+    }
 
     const info = insertStmt.run(
       extId,
@@ -243,9 +425,9 @@ function ingestGmailBatch(db, emails = [], { connectedEmail = '', replaceDemo = 
       thread,
       project,
       subject,
-      content,
+      fullContent,
       occurredAt,
-      JSON.stringify({ from: sender, date: e.date || occurredAt, account: connectedEmail })
+      rawJson
     );
     if (info.changes > 0) ingested++;
   }
@@ -255,16 +437,23 @@ function ingestGmailBatch(db, emails = [], { connectedEmail = '', replaceDemo = 
     VALUES ('gmail', ?, 'success', ?, 0, ?)
   `).run(
     mode,
-    ingested,
-    `Đồng bộ Gmail (${connectedEmail || 'tài khoản đã kết nối'}): +${ingested} email công việc mới`
+    ingested + updatedWithAttachments,
+    `Đồng bộ Gmail (${connectedEmail || 'tài khoản đã kết nối'}): +${ingested} email dự án mới, bỏ lọc ${filteredOut} mail ngoài lề, trích xuất ${attachmentsParsed} file đính kèm${updatedWithAttachments ? ` (cập nhật đính kèm cho ${updatedWithAttachments} mail cũ)` : ''}.`
   );
 
-  return { connected_email: connectedEmail, received: emails.length, ingested };
+  return {
+    connected_email: connectedEmail,
+    received: emails.length,
+    filtered_out: filteredOut,
+    ingested,
+    updated_with_attachments: updatedWithAttachments,
+    attachments_parsed: attachmentsParsed,
+  };
 }
 
-async function syncGmailMessages(db, { maxResults = 20, queryOverride = '' } = {}) {
+async function syncGmailMessages(db, { maxResults = 30, queryOverride = '' } = {}) {
   const accessToken = await ensureFreshAccessToken(db);
-  const query = queryOverride || getSetting(db, 'gmail_query', 'newer_than:7d');
+  const query = queryOverride || getSetting(db, 'gmail_query', '-in:trash -in:spam -category:promotions -category:social newer_than:30d');
 
   const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
   listUrl.searchParams.set('maxResults', String(Math.min(50, Math.max(1, maxResults))));
@@ -284,12 +473,19 @@ async function syncGmailMessages(db, { maxResults = 20, queryOverride = '' } = {
       (external_id, channel, sender, group_or_thread, project_name, subject, content, occurred_at, raw_json, analyzed)
     VALUES (?, 'gmail', ?, ?, ?, ?, ?, ?, ?, 0)
   `);
+  const upgradeAttStmt = db.prepare(
+    'UPDATE messages SET content = ?, project_name = ?, raw_json = ?, analyzed = 0 WHERE id = ?'
+  );
 
   let ingested = 0;
+  let filteredOut = 0;
+  let attachmentsParsed = 0;
+  let updatedWithAttachments = 0;
+
   for (const ref of msgRefs) {
     const extId = `gmail_${ref.id}`;
-    const existing = db.prepare('SELECT id FROM messages WHERE external_id = ?').get(extId);
-    if (existing) continue;
+    const existing = db.prepare('SELECT id, content FROM messages WHERE external_id = ?').get(extId);
+    if (existing && String(existing.content || '').includes('📎 FILE ĐÍNH KÈM')) continue;
 
     const detailRes = await fetch(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${ref.id}?format=full`,
@@ -304,11 +500,80 @@ async function syncGmailMessages(db, { maxResults = 20, queryOverride = '' } = {
     }
     const sender = headers.from || 'Unknown Sender';
     const subject = headers.subject || '(Không có tiêu đề)';
-    const bodyText = (extractBodyFromPayload(msg.payload) || msg.snippet || '').slice(0, 4000);
+    const bodyText = cleanEmailBody(extractBodyFromPayload(msg.payload) || msg.snippet || '');
+    const attParts = collectAttachmentParts(msg.payload);
+
+    // Filter non-project noise BEFORE downloading attachments
+    const check = shouldKeepProjectEmail({
+      sender,
+      subject,
+      body: bodyText,
+      attachments: attParts,
+    });
+    if (!check.keep) {
+      filteredOut++;
+      continue;
+    }
+
+    // Download & extract readable text from attachments (<= 5MB each)
+    const rawAttachments = [];
+    for (const part of attParts.slice(0, 6)) {
+      let buf = null;
+      if (part.size <= 5 * 1024 * 1024 && WORK_ATTACHMENT_EXT_RX.test(part.filename)) {
+        if (part.inlineData) {
+          buf = decodeBase64UrlBuffer(part.inlineData);
+        } else if (part.attachmentId) {
+          try {
+            const attRes = await fetch(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${ref.id}/attachments/${part.attachmentId}`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (attRes.ok) {
+              const attJson = await attRes.json();
+              if (attJson.data) buf = decodeBase64UrlBuffer(attJson.data);
+            }
+          } catch {
+            // Keep metadata even if download fails
+          }
+        }
+      }
+      rawAttachments.push({
+        name: part.filename,
+        content_type: part.mimeType,
+        size: part.size,
+        buffer: buf,
+      });
+    }
+
+    const parsedAtts = processEmailAttachments(rawAttachments);
+    attachmentsParsed += parsedAtts.length;
+    const attBlock = formatAttachmentsBlock(parsedAtts);
+    const fullContent = [bodyText, attBlock].filter(Boolean).join('\n\n').slice(0, 6200);
+
     const occurredAt = msg.internalDate
       ? new Date(Number(msg.internalDate)).toISOString().slice(0, 19)
       : new Date().toISOString().slice(0, 19);
-    const project = inferProjectFromText(`${subject} ${bodyText}`);
+    const project = inferProjectFromText(`${subject} ${fullContent}`);
+    const rawJson = JSON.stringify({
+      id: msg.id,
+      threadId: msg.threadId,
+      snippet: msg.snippet,
+      attachments: parsedAtts.map((a) => ({
+        name: a.name,
+        content_type: a.content_type,
+        size: a.size,
+        has_text: a.has_text,
+        excerpt: a.extracted_text.slice(0, 220),
+      })),
+    });
+
+    if (existing) {
+      if (parsedAtts.length > 0) {
+        upgradeAttStmt.run(fullContent, project, rawJson, existing.id);
+        updatedWithAttachments++;
+      }
+      continue;
+    }
 
     const info = insertStmt.run(
       extId,
@@ -316,9 +581,9 @@ async function syncGmailMessages(db, { maxResults = 20, queryOverride = '' } = {
       `Thread ${msg.threadId || ref.id}`,
       project,
       subject,
-      bodyText,
+      fullContent,
       occurredAt,
-      JSON.stringify({ id: msg.id, threadId: msg.threadId, snippet: msg.snippet })
+      rawJson
     );
     if (info.changes > 0) ingested++;
   }
@@ -326,9 +591,18 @@ async function syncGmailMessages(db, { maxResults = 20, queryOverride = '' } = {
   db.prepare(`
     INSERT INTO sync_logs (channel, mode, status, items_ingested, alerts_created, message)
     VALUES ('gmail', 'oauth', 'success', ?, 0, ?)
-  `).run(ingested, `Đồng bộ Gmail API thành công (${ingested} email mới, query: ${query})`);
+  `).run(
+    ingested + updatedWithAttachments,
+    `Đồng bộ Gmail API: +${ingested} email dự án mới, bỏ lọc ${filteredOut} mail ngoài lề, đọc ${attachmentsParsed} file đính kèm (query: ${query})`
+  );
 
-  return { fetched: msgRefs.length, ingested };
+  return {
+    fetched: msgRefs.length,
+    filtered_out: filteredOut,
+    ingested,
+    updated_with_attachments: updatedWithAttachments,
+    attachments_parsed: attachmentsParsed,
+  };
 }
 
 function disconnectGmail(db) {
@@ -344,5 +618,6 @@ module.exports = {
   handleGmailCallback,
   syncGmailMessages,
   ingestGmailBatch,
+  shouldKeepProjectEmail,
   disconnectGmail,
 };

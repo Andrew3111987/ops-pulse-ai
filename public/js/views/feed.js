@@ -107,6 +107,18 @@ function renderMessagesTab(items) {
                   </div>
                 </div>
                 <div class="feed-subject">${esc(m.subject)}</div>
+                ${
+                  Array.isArray(m.attachments) && m.attachments.length
+                    ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
+                        ${m.attachments
+                          .map(
+                            (att) =>
+                              `<span class="badge badge-neutral" title="${esc(att.excerpt || att.name)}">📎 ${esc(att.name)}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))} KB)` : ''}${att.has_text ? ' ✓ đã đọc' : ''}</span>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
                 <p class="feed-content">${esc(m.content)}</p>
                 ${
                   m.ai_summary

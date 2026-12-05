@@ -463,11 +463,21 @@ test('GET /api/knowledge/ptc and AI action plans cover Alliance PTC, FIDIC contr
   const alertId = createRes.json.message.actions[0].alert_id;
   const planRes = await api(`/api/alerts/${alertId}/generate-plans`, { method: 'POST', body: '{}' });
   assert.equal(planRes.status, 200);
-  assert.ok(planRes.json.plans.length >= 3, 'Expected at least 3 proposals (PTC, FIDIC, PMP)');
+  assert.ok(planRes.json.plans.length >= 4, 'Expected 4 proposals (PTC, FIDIC, PMP, AI Thực chiến)');
   const allText = JSON.stringify(planRes.json.plans);
   assert.ok(/QT-QLDA-01|QT\/2026|BM-01|BM-02|BM-06/i.test(allText), 'Expected official Alliance PTC procedure & form codes in generated plans');
   assert.ok(/FIDIC|Sub-Clause/i.test(allText), 'Expected FIDIC contract clauses in generated plans');
   assert.ok(/PMP|PMBOK/i.test(allText), 'Expected PMP/PMBOK project management techniques in generated plans');
+  assert.ok(/AI Đề xuất Thực chiến/i.test(allText), 'Expected 4th AI tactical proposal in generated plans');
+
+  // Single-mode generation for AI tactical plan only
+  const aiOnlyRes = await api(`/api/alerts/${alertId}/generate-plans`, {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'ai' }),
+  });
+  assert.equal(aiOnlyRes.status, 200);
+  assert.equal(aiOnlyRes.json.plans.length, 1);
+  assert.ok(/AI Đề xuất Thực chiến/i.test(aiOnlyRes.json.plans[0].title));
 
   // Ask Chat AI about FIDIC & PMP for schedule delay
   const qaRes = await api('/api/chat/send', {
@@ -479,4 +489,58 @@ test('GET /api/knowledge/ptc and AI action plans cover Alliance PTC, FIDIC contr
   assert.equal(qaRes.status, 200);
   assert.ok(/FIDIC|Sub-Clause/i.test(qaRes.json.message.content), 'Expected Chat AI reply to cite FIDIC');
   assert.ok(/PMP|PMBOK/i.test(qaRes.json.message.content), 'Expected Chat AI reply to cite PMP/PMBOK');
+});
+
+test('POST /api/integrations/gmail/import-batch filters non-project noise and extracts email attachment contents', async () => {
+  const csvSample = Buffer.from(
+    'Hạng mục,Nhà máy,Tình trạng,Chậm ngày\nGhế sofa sảnh ODC,BMD,Chưa có vải bọc,7 ngày\nBàn ăn tầng 1,BMD,Chờ duyệt mẫu gỗ,4 ngày',
+    'utf8'
+  ).toString('base64');
+
+  const res = await api('/api/integrations/gmail/import-batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      connected_email: 'andrew3111987@gmail.com',
+      mode: 'apps_script',
+      emails: [
+        {
+          external_id: 'gmail_noise_promo_1',
+          sender: 'Shopee <promo@shopee.vn>',
+          subject: 'Flash sale giảm giá 50% voucher hôm nay',
+          body: 'Mua sắm ngay ưu đãi cực sốc',
+          date: new Date().toISOString(),
+        },
+        {
+          external_id: 'gmail_proj_att_1',
+          sender: 'Nguyen Trung Hieu <hieu.nguyen@alliancevn.com>',
+          subject: 'ODC Đồng Khởi - Gửi bảng theo dõi tiến độ nhà máy BMD',
+          body: 'Gửi anh file tiến độ chi tiết đính kèm.',
+          date: new Date().toISOString(),
+          attachments: [
+            {
+              name: 'Tien_do_ODC_BMD.csv',
+              content_type: 'text/csv',
+              size: 160,
+              content_base64: csvSample,
+            },
+          ],
+        },
+      ],
+    }),
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(res.json.filtered_out, 1);
+  assert.equal(res.json.ingested, 1);
+  assert.equal(res.json.attachments_parsed, 1);
+
+  const msgs = (await api('/api/messages?channel=gmail')).json.items;
+  const imported = msgs.find((m) => m.external_id === 'gmail_proj_att_1');
+  assert.ok(imported, 'Expected project email to be ingested');
+  assert.ok(imported.content.includes('📎 FILE ĐÍNH KÈM'), 'Expected formatted attachment block in message content');
+  assert.ok(imported.content.includes('Ghế sofa sảnh ODC'), 'Expected parsed CSV attachment text in message content');
+  assert.equal(imported.attachments.length, 1);
+  assert.equal(imported.attachments[0].name, 'Tien_do_ODC_BMD.csv');
+  assert.equal(imported.attachments[0].has_text, true);
+  assert.equal(msgs.find((m) => m.external_id === 'gmail_noise_promo_1'), undefined);
 });

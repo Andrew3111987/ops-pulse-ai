@@ -208,12 +208,15 @@ export async function renderAlerts(container, ctx) {
         await ctx.refreshSidebarBadge();
         renderAlerts(container, ctx);
       } else if (action === 'run-ai-plans') {
+        const card = btn.closest('.alert-card');
+        const modeSelect = card ? card.querySelector('select[data-role="plan-mode"]') : null;
+        const mode = modeSelect ? modeSelect.value : 'all';
         btn.disabled = true;
         btn.textContent = '⏳ Đang chạy AI đề xuất...';
-        const res = await API.generateAlertPlans(alertId);
+        const res = await API.generateAlertPlans(alertId, mode);
         expandedPlans.add(alertId);
         ctx.toast(
-          `AI (${res.engine === 'gemini' ? 'Gemini 3.5 Flash' : 'Phân tích thông minh'}) đã đề xuất ${res.plans.length} phương án xử lý.`,
+          `AI (${res.engine === 'gemini' ? 'Gemini AI' : 'Phân tích thông minh'}) đã đề xuất ${res.plans.length} phương án xử lý.`,
           'success'
         );
         renderAlerts(container, ctx);
@@ -307,6 +310,23 @@ function renderEvidenceBlock(evidence = {}) {
   `;
 }
 
+function renderPlanFrameworkBadge(title = '') {
+  const t = String(title || '');
+  if (/\[AI Đề xuất/i.test(t)) {
+    return '<span class="badge" style="margin-right:6px;background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;">🤖 AI Thực chiến</span>';
+  }
+  if (/\[FIDIC/i.test(t)) {
+    return '<span class="badge" style="margin-right:6px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">⚖️ FIDIC</span>';
+  }
+  if (/\[PMP/i.test(t)) {
+    return '<span class="badge" style="margin-right:6px;background:#dbeafe;color:#1e40af;border:1px solid #93c5fd;">📐 PMP / PMBOK®</span>';
+  }
+  if (/\[Quy trình PTC/i.test(t)) {
+    return '<span class="badge" style="margin-right:6px;background:#dcfce7;color:#166534;border:1px solid #86efac;">📘 PTC Alliance</span>';
+  }
+  return '';
+}
+
 function renderAlertCard(a) {
   const plans = a.action_plans || [];
   const showPlans = expandedPlans.has(a.id);
@@ -359,15 +379,22 @@ function renderAlertCard(a) {
 
       <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
         <div class="filter-group">
+          <select class="select" data-role="plan-mode" style="font-size:12px;padding:4px 8px;height:30px;">
+            <option value="all">Tất cả 4 phương án (PTC · FIDIC · PMP · AI)</option>
+            <option value="ai">🤖 Chỉ Phương án AI Thực chiến</option>
+            <option value="ptc">1️⃣ Chỉ Quy trình PTC Alliance</option>
+            <option value="fidic">2️⃣ Chỉ Hợp đồng FIDIC</option>
+            <option value="pmp">3️⃣ Chỉ Tiêu chuẩn PMP / PMBOK®</option>
+          </select>
           <button class="btn btn-primary btn-xs" data-action="run-ai-plans" data-alert-id="${a.id}" type="button">
-            ✨ Chạy AI đề xuất (PTC · FIDIC · PMP)
+            ✨ Chạy AI đề xuất
           </button>
           ${
             plans.length > 0
               ? `<button class="btn btn-outline btn-xs" data-action="toggle-plans" data-alert-id="${a.id}" type="button">
                   ${showPlans ? `▲ Ẩn phương án (${plans.length})` : `💡 Xem phương án đã tạo (${plans.length})`}
                 </button>`
-              : '<span style="font-size:12px;color:var(--text-soft);">Đang ẩn — bấm nút bên cạnh để AI đề xuất đủ 3 chuẩn: PTC Alliance · Hợp đồng FIDIC · PMP/PMBOK®.</span>'
+              : '<span style="font-size:12px;color:var(--text-soft);">Đang ẩn — chọn chế độ & bấm nút bên cạnh để AI đề xuất (PTC · FIDIC · PMP · AI Thực chiến).</span>'
           }
         </div>
         <button class="btn btn-outline btn-xs" data-action="add-manual-plan" data-alert-id="${a.id}" type="button">+ Thêm phương án thủ công</button>
@@ -383,6 +410,7 @@ function renderAlertCard(a) {
                   <div class="plan-header">
                     <div>
                       <span class="badge ${p.priority === 'P1' ? 'badge-critical' : 'badge-low'}" style="margin-right:6px;">${esc(p.priority)}</span>
+                      ${renderPlanFrameworkBadge(p.title)}
                       <span class="badge badge-neutral" style="margin-right:6px;">${esc(p.strategy_type)}</span>
                       <span class="plan-title">${esc(p.title)}</span>
                     </div>
@@ -402,8 +430,8 @@ function renderAlertCard(a) {
                     <div class="filter-group">
                       ${
                         p.status === 'proposed'
-                          ? `<button class="btn btn-primary btn-xs" data-action="plan-status" data-alert-id="${a.id}" data-plan-id="${p.id}" data-status="approved">Duyệt phương án</button>
-                             <button class="btn btn-danger-outline btn-xs" data-action="plan-status" data-alert-id="${a.id}" data-plan-id="${p.id}" data-status="rejected">Từ chối</button>`
+                          ? `<button class="btn btn-primary btn-xs" data-action="plan-status" data-alert-id="${a.id}" data-plan-id="${p.id}" data-status="approved">✅ Chọn phương án này</button>
+                             <button class="btn btn-danger-outline btn-xs" data-action="plan-status" data-alert-id="${a.id}" data-plan-id="${p.id}" data-status="rejected">Bỏ qua</button>`
                           : ''
                       }
                       ${

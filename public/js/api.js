@@ -36,8 +36,11 @@ const API = {
     API.request(`/api/alerts/${id}`, { method: 'DELETE' }),
   deleteAlertsByStatus: (status) =>
     API.request(`/api/alerts?status=${encodeURIComponent(status)}`, { method: 'DELETE' }),
-  generateAlertPlans: (id) =>
-    API.request(`/api/alerts/${id}/generate-plans`, { method: 'POST', body: '{}' }),
+  generateAlertPlans: (id, mode = 'all') =>
+    API.request(`/api/alerts/${id}/generate-plans`, {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
   addManualPlan: (alertId, payload) =>
     API.request(`/api/alerts/${alertId}/plans`, { method: 'POST', body: JSON.stringify(payload) }),
   updatePlan: (id, payload) =>

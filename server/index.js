@@ -227,7 +227,15 @@ function createAppServer(options = {}) {
         const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
         const rows = db
           .prepare(`SELECT * FROM messages ${where} ORDER BY occurred_at DESC LIMIT ?`)
-          .all(...params, limit);
+          .all(...params, limit)
+          .map((r) => {
+            let attachments = [];
+            try {
+              const raw = JSON.parse(r.raw_json || '{}');
+              if (Array.isArray(raw.attachments)) attachments = raw.attachments;
+            } catch {}
+            return { ...r, attachments };
+          });
         return sendJson(res, 200, { items: rows, total: rows.length });
       }
 
@@ -407,11 +415,12 @@ function createAppServer(options = {}) {
         return sendJson(res, 200, { ok: true, deleted_id: alertId });
       }
 
-      // Generate additional AI action plans for an alert
+      // Generate additional AI action plans for an alert (supports mode: all | ptc | fidic | pmp | ai)
       const alertPlanGenMatch = pathname.match(/^\/api\/alerts\/(\d+)\/generate-plans$/);
       if (method === 'POST' && alertPlanGenMatch) {
         const alertId = Number(alertPlanGenMatch[1]);
-        const result = await generatePlansForAlert(db, alertId);
+        const { data } = await readJsonBody(req);
+        const result = await generatePlansForAlert(db, alertId, { mode: data.mode || 'all' });
         return sendJson(res, 200, result);
       }
 
@@ -638,6 +647,7 @@ function createAppServer(options = {}) {
           connectedEmail: data.connected_email || '',
           replaceDemo: Boolean(data.replace_demo),
           mode: data.mode || 'plugin_bridge',
+          skipFilter: Boolean(data.skip_filter),
         });
         const analysis = !data.skip_analyze ? await analyzePendingData(db) : null;
         return sendJson(res, 200, { ok: true, ...syncResult, analysis });

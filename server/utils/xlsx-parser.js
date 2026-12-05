@@ -228,4 +228,6 @@ function parseXlsxBuffer(buffer) {
 module.exports = {
   parseCsv,
   parseXlsxBuffer,
+  unzipEntries,
+  decodeXmlEntities,
 };
