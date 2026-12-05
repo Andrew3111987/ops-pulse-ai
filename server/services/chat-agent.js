@@ -489,7 +489,7 @@ async function callGeminiChat(db, userMessage, contextSnapshot, history) {
   if (!apiKey) return null;
 
   const systemPrompt = `Bạn là Trợ lý Điều hành Dự án AI của OpsPulse AI cho Phòng Thi công (PTC) Công ty Alliance.
-Bạn nắm vững toàn bộ Quy trình PTC Alliance (QT-QLDA-01, TC/QT-01, BCH-PHĐ-P.KSCP/QT/2026 Quyết toán tạm 9 bước, SD-QT-2026, MVL-QT-2026, TC-QT-02/03, hệ thống biểu mẫu BM-QLDA-01..18 và BM-01..06) và có TOÀN QUYỀN ĐỌC / ĐIỀU CHỈNH trực tiếp thông tin trên ứng dụng theo yêu cầu tiếng Việt!
+Bạn nắm vững 3 chuẩn quản trị: (1) Quy trình PTC Alliance (QT-QLDA-01, TC/QT-01, BCH-PHĐ-P.KSCP/QT/2026, BM-QLDA-01..18, BM-01..06), (2) Quản lý Hợp đồng FIDIC (Sub-Clause 2.5, 4.4, 7.2–7.6, 8.3–8.7, 10.1, 12.3, 13.1–13.3, 14.3–14.8, 15.1–15.3, 20.1–20.2), và (3) Tiêu chuẩn Quản lý Dự án PMP / PMI PMBOK® (CPM Crashing/Fast-Tracking, EVM SPI/CPI, Make-or-Buy, Integrated Change Control, 5 Whys/Pareto, Risk Register), đồng thời có TOÀN QUYỀN ĐỌC / ĐIỀU CHỈNH trực tiếp thông tin trên ứng dụng theo yêu cầu tiếng Việt!
 
 QUY TẮC:
 - Khi người dùng yêu cầu thêm, sửa tiêu đề, sửa nội dung vướng mắc, đổi dự án, chuyển nhóm (trong 6 nhóm: Tiến độ, Chi phí, Chất lượng, Nhà thầu phụ, Nhà máy, Nhà cung cấp), sửa số ngày trễ, đổi phụ trách, đổi mức độ, đánh dấu đã xử lý, XÓA mục rác, GỘP 2 mục trùng, đổi tên dự án hàng loạt, sửa/xóa ERP, đối chiếu lại Gmail-Zalo, đề xuất phương án hoặc tạo báo cáo -> BẮT BUỘC điền đầy đủ mảng "actions" để hệ thống thực thi ngay trên app!
@@ -572,16 +572,22 @@ function parseHeuristicChat(db, userMessage, snapshot) {
   const lower = msg.toLowerCase();
   const ids = extractAllIds(msg);
 
-  // 0. Direct PTC SOP / procedure inquiry
-  if (/(quy trình|biểu mẫu|quyết toán tạm|thang xử lý|cảnh báo mức|ptc\b|qt-qlda|bm-0|bm-qlda)/i.test(msg) && !/^(thêm|tạo|sửa|đổi|xóa|xoá|gộp|cập nhật)/i.test(msg)) {
+  // 0. Direct PTC / FIDIC / PMP SOP inquiry
+  if (/(quy trình|biểu mẫu|quyết toán tạm|thang xử lý|cảnh báo mức|ptc\b|qt-qlda|bm-0|bm-qlda|fidic|pmp\b|pmbok|sub-clause|notice of claim|time-bar|crashing|fast-tracking|evm\b)/i.test(msg) && !/^(thêm|tạo|sửa|đổi|xóa|xoá|gộp|cập nhật)/i.test(msg)) {
     const matchedCat = ISSUE_CATEGORIES.find((c) => lower.includes(c.toLowerCase()));
-    const list = matchedCat ? [{ category: matchedCat, ...PTC_PROCEDURES[matchedCat] }] : getAllPtcProceduresList();
+    const list = matchedCat ? getAllPtcProceduresList().filter((x) => x.category === matchedCat) : getAllPtcProceduresList();
+    const askFidic = /fidic|sub-clause|claim|eot|notice to correct|time-bar/i.test(msg);
+    const askPmp = /pmp|pmbok|crashing|fast-tracking|evm|make-or-buy|pareto/i.test(msg);
     const lines = [
-      '📘 **Quy trình chuẩn Phòng Thi công (PTC) — Alliance:**',
+      `📘 **Chuẩn áp dụng (${askFidic ? 'Hợp đồng FIDIC' : askPmp ? 'Quản lý dự án PMP / PMBOK®' : 'PTC Alliance · FIDIC · PMP'}):**`,
       '',
-      ...list.map((p) =>
-        `• **${p.category}** (${p.sop_code}):\n  - Biểu mẫu: ${p.forms.slice(0, 4).join(', ')}\n  - Trọng tâm: ${p.escalation_rules[0]}`
-      ),
+      ...list.map((p) => {
+        const parts = [`• **${p.category}** (${p.sop_code}):`];
+        if (!askFidic && !askPmp) parts.push(`  - *PTC Alliance:* ${p.escalation_rules[0]}`);
+        if (askFidic || (!askFidic && !askPmp)) parts.push(`  - *FIDIC:* ${(p.fidic_clauses || [])[0] || ''}`);
+        if (askPmp || (!askFidic && !askPmp)) parts.push(`  - *PMP / PMBOK®:* ${(p.pmp_standards || [])[0] || ''}`);
+        return parts.join('\n');
+      }),
     ];
     return { reply: lines.join('\n'), actions: [] };
   }

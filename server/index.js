@@ -495,16 +495,16 @@ function createAppServer(options = {}) {
         return sendJson(res, result.ok ? 200 : 400, result);
       }
 
-      // Alliance PTC Standard Operating Procedures Knowledge Base
+      // Alliance PTC + FIDIC + PMP Standard Operating Procedures Knowledge Base
       if (method === 'GET' && pathname === '/api/knowledge/ptc') {
         return sendJson(res, 200, {
-          organization: 'Alliance Construction & Fine Furniture — Phòng Thi công (PTC)',
+          organization: 'Alliance Construction & Fine Furniture — Chuẩn PTC · FIDIC · PMP',
           sources: [
             'QT-QLDA-01 (QĐ 10.11/2026/QĐ-BGĐ) — Quản lý Tiến độ Thi công Nội thất (BM-QLDA-01..18)',
-            'TC/QT-01 (Rev.02) — Quy trình Tổng thể Triển khai Thi công (TC/QT-01/M01..M27)',
-            'BCH-PHĐ-P.KSCP/QT/2026 (Rev.01) — Quy trình Quyết toán tạm TP/NCC 9 bước (BM-01..BM-06)',
-            'TC-QT-02, TC-QT-03, QT Đặt hàng Nhà máy (Rev.03), SD-QT-2026, MVL-QT-2026, TC-QT-QS',
+            'TC/QT-01 (Rev.02) & BCH-PHĐ-P.KSCP/QT/2026 (Rev.01) — Quyết toán tạm TP/NCC 9 bước (BM-01..06)',
             'Google Drive PTC (01 MA TRACKING → 08 IPC REGISTER, Báo cáo vướng mắc 16h Thứ 5, RACI)',
+            'Quản lý Hợp đồng FIDIC (Red/Yellow Book 1999 & 2017 — Clause 2.5, 4.4, 7, 8, 10, 12.3, 13, 14, 15, 20)',
+            'Tiêu chuẩn Quản lý Dự án PMP / PMI PMBOK® (CPM Crashing/Fast-Tracking, EVM, Make-or-Buy, CCB, CoQ, Risk)',
           ],
           items: getAllPtcProceduresList(),
         });

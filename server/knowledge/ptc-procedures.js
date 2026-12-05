@@ -102,6 +102,82 @@ const PTC_PROCEDURES = {
   },
 };
 
+const FIDIC_PMP_FRAMEWORKS = {
+  'Tiến độ': {
+    fidic_clauses: [
+      'FIDIC Sub-Clause 8.3 (Programme) & 8.6 (Rate of Progress): Khi tiến độ chậm không do CĐT, gửi Revised Programme kèm phương án đẩy nhanh (Acceleration) để tránh bị áp dụng Delay Damages (Sub-Clause 8.7).',
+      'FIDIC Sub-Clause 8.4 (Extension of Time — EOT) & Sub-Clause 20.1/20.2 (Notice of Claim — Time-Bar 28 ngày): Nếu có nguyên nhân chậm từ CĐT/TVGS/nhà thầu chỉ định (chậm mặt bằng, chậm duyệt mẫu/bản vẽ, VO), BẮT BUỘC gửi Notice of Claim trong 28 ngày (và thông báo nội bộ 03 ngày theo QT-QLDA-01) kèm Contemporary Records và phân tích Time Impact Analysis (TIA) để không bị mất quyền gia hạn (Time-Bar).',
+      'FIDIC 2017 Sub-Clause 8.4 (Advance Warning): Phát hành Cảnh báo sớm bằng văn bản ngay khi nhận diện nguy cơ trễ mốc để ghi nhận thiện chí phối hợp & tách bạch Concurrent Delay.',
+    ],
+    pmp_standards: [
+      'PMBOK Schedule Compression (Crashing vs Fast-Tracking): Ưu tiên Fast-Tracking (thi công cuốn chiếu song song các khu/căn độc lập đã sạch mặt bằng) kết hợp Crashing chọn lọc (tăng ca/thêm tổ đội chỉ trên các công tác nằm trên đường găng CPM có chi phí biên thấp nhất).',
+      'Earned Value Management (EVM): Theo dõi SPI = EV/PV và dự báo ngày hoàn thành EAC(t) = Baseline Duration ÷ SPI; kiểm soát Total Float trên Critical Path hằng tuần.',
+      'Risk Response (PMBOK): Ghi nhận vào Risk Register kèm Trigger Condition rõ ràng, gán Risk Owner và kích hoạt Schedule Reserve (buffer 10%).',
+    ],
+  },
+
+  'Nhà thầu phụ': {
+    fidic_clauses: [
+      'FIDIC Sub-Clause 4.4 (Subcontractors) & Sub-Clause 15.1 (Notice to Correct): Phát hành Thông báo yêu cầu khắc phục (Notice to Correct) nêu rõ vi phạm cụ thể và thời hạn hợp lý (48h–7 ngày) làm điều kiện tiên quyết hợp lệ về mặt pháp lý trước khi cắt khối lượng.',
+      'FIDIC Sub-Clause 15.2 (Termination for Default) & Sub-Clause 15.3 (Valuation at Date of Termination): Chốt biên bản định giá khối lượng hoàn thành tại thời điểm cắt giảm có chữ ký hoặc chứng kiến 3 bên (Contemporary Records) để tránh tranh chấp pháp lý về sau.',
+      'FIDIC Sub-Clause 2.5 / 20.2 (Back-charge / Set-off): Lưu đầy đủ bảng chấm công, đơn giá nhân công hỗ trợ và hóa đơn chi phí thuê đơn vị thay thế để khấu trừ hợp lệ (Contra-charge) vào công nợ quyết toán tạm của thầu phụ.',
+    ],
+    pmp_standards: [
+      'PMBOK Make-or-Buy Analysis: So sánh định lượng tổng chi phí & tiến độ giữa 2 phương án — (1) thuê TP thay thế qua P.KSCP vs (2) BCH tự tổ chức nhân công thực hiện (tính cả chi phí quản lý & rủi ro bảo hành).',
+      'Procurement Performance Review (PMBOK): Đánh giá định kỳ năng lực TP bằng chỉ số PPC (≥ 80%), năng suất thực tế/định mức, tỷ lệ lỗi chất lượng và cập nhật Lessons Learned Register cho gói thầu sau.',
+      'Risk Transfer & Escalation: Chuyển giao rủi ro chậm tiến độ sang TP thông qua cơ chế giữ lại thanh toán (Retention/Milestone Payment) gắn chặt nghiệm thu thực tế.',
+    ],
+  },
+
+  'Nhà máy': {
+    fidic_clauses: [
+      'FIDIC Sub-Clause 7.3 (Inspection Off-site) & FAT (Factory Acceptance Test): Tổ chức nghiệm thu chất lượng tại xưởng trước khi đóng gói xuất kho để tránh vận chuyển hàng lỗi ra công trường gây tốn kém chi phí sửa chữa & trễ đường găng.',
+      'FIDIC Sub-Clause 14.5 (Plant and Materials intended for the Works — Vesting Certificate): Với đơn hàng sản xuất lớn tại nhà máy/xưởng vệ tinh, lập Hồ sơ xác nhận quyền sở hữu vật tư/bán thành phẩm tại xưởng (Vesting Certificate + bảo hiểm + định danh lô hàng) để đủ điều kiện thanh toán đợt với CĐT, giảm áp lực dòng tiền.',
+      'FIDIC Sub-Clause 13.2 (Value Engineering): Khi kẹt vật tư đầu vào (vải, veneer, phụ kiện nhập khẩu), đề xuất giải pháp kỹ thuật/vật liệu tương đương có sẵn bằng văn bản để rút ngắn thời gian sản xuất và chia sẻ lợi ích tiến độ với CĐT.',
+    ],
+    pmp_standards: [
+      'PMBOK Resource Optimization (Resource Leveling & Smoothing): Kiểm tra biểu đồ tải xưởng theo tuần; khi vượt 100% công suất dây chuyền, chia nhỏ lô sản xuất (Batch Splitting / Kanban Pull) và thuê ngoài (Outsourcing) các cấu kiện tiêu chuẩn.',
+      'Critical Chain / Just-in-Time Coordination: Đồng bộ điểm giao giữa lịch xuất xưởng (Off-site) và độ sẵn sàng mặt bằng công trường (On-site) qua Look-ahead 2 tuần để triệt tiêu tồn kho gây hư hỏng/ẩm mốc.',
+    ],
+  },
+
+  'Nhà cung cấp': {
+    fidic_clauses: [
+      'FIDIC Sub-Clause 7.2 (Samples) & 7.5 (Rejection): Mọi vật tư giao đến phải khớp 100% mẫu đã duyệt + CO/CQ; lập Thông báo từ chối (Rejection Notice) trong 24h đối với hàng sai quy cách và ấn định hạn cấp bù theo điều khoản phạt chậm giao trên PO.',
+      'FIDIC Sub-Clause 8.4(d) (Unforeseeable Shortages) & Sub-Clause 20.1: Nếu đứt gãy chuỗi cung ứng/hải quan bất khả kháng hoặc CĐT chậm chốt mẫu gây trượt lead-time nhập khẩu, lập ngay Notice of Claim trong 28 ngày kèm thư xác nhận chính thức của hãng/NCC.',
+      'FIDIC Sub-Clause 13.2 (Value Engineering): Trình đề xuất vật liệu thay thế tương đương (kèm bảng so sánh Spec/Lead-time/Đơn giá) khi NCC gốc không đảm bảo tiến độ đường găng.',
+    ],
+    pmp_standards: [
+      'PMBOK Procurement Management & Supply Chain Risk Mitigation: Duy trì chiến lược Dual-Sourcing (NCC chính + NCC dự phòng cấp 2 từ 3 báo giá), theo dõi Long-lead Procurement Log theo mốc lập ngược (Backward Pass) và dự phòng 3–5% vật tư cùng lô.',
+      'Expediting & Earned Schedule: Áp dụng kiểm soát mốc trung gian (PO Confirmed → Raw Material Ready → Factory QC → Shipped → Customs → Site Delivery) thay vì chỉ kiểm tra vào ngày giao hàng cuối.',
+    ],
+  },
+
+  'Chất lượng': {
+    fidic_clauses: [
+      'FIDIC Sub-Clause 7.2 (Samples), 7.3 (Inspection) & 7.6 (Remedial Work): Ghi nhận đầy đủ biên bản trình mẫu, nhật ký kiểm tra tại Hold Point; mọi yêu cầu sửa lỗi phải nêu rõ tiêu chuẩn kỹ thuật (Spec/Dung sai) và thời hạn khắc phục.',
+      'FIDIC Sub-Clause 10.1 (Taking-Over Certificate — Minor Outstanding Work): Tách bạch lỗi ảnh hưởng công năng sử dụng với lỗi nhỏ hoàn thiện (Snag/Punch List) để vẫn đủ điều kiện pháp lý đề nghị CĐT cấp Chứng chỉ Bàn giao đúng hạn, chặn rủi ro phạt chậm tiến độ LD.',
+      'FIDIC Sub-Clause 8.4 & 20.1: Nếu CĐT/TVGS chậm phê duyệt Shop Drawing (> 5 ngày) hoặc Mẫu vật liệu (> 10 ngày) so với thời hạn hợp đồng, phát hành văn bản nhắc nhở & Notice of Claim bảo lưu EOT.',
+    ],
+    pmp_standards: [
+      'PMBOK Quality Control (5 Whys, Ishikawa Fishbone & Pareto 80/20): Phân loại nguyên nhân gốc rễ lỗi Defect (do thiết kế, vật tư, tay nghề hay bảo quản), tập trung xử lý dứt điểm 20% nhóm lỗi lặp lại nhiều nhất chiếm 80% khối lượng Punch List.',
+      'Cost of Quality (CoQ): Tăng cường kiểm tra phòng ngừa tại nguồn (Mock-up, QC Xưởng, Hold Point, Checklist BM-QLDA-17) để tránh chi phí sửa chữa nội bộ/bên ngoài (Rework) gấp 5–10 lần khi bàn giao.',
+    ],
+  },
+
+  'Chi phí': {
+    fidic_clauses: [
+      'FIDIC Clause 13 (Sub-Clause 13.1 & 13.3 Variation Procedure): Chỉ thi công phát sinh khi có Engineer’s Instruction / Variation Order bằng văn bản; nộp hồ sơ đề xuất VO gồm cả Giá trị + Ảnh hưởng tiến độ (EOT) + Biện pháp thi công để bảo vệ quyền thanh toán.',
+      'FIDIC Sub-Clause 12.3 (Evaluation / Star Rates): Áp dụng đúng nguyên tắc định giá — ưu tiên đơn giá BOQ có sẵn, đơn giá tương tự, hoặc xây dựng đơn giá mới (Star Rate = Chi phí thực tế hợp lý + Lợi nhuận/Overhead định mức) kèm báo giá NCC làm căn cứ giải trình.',
+      'FIDIC Sub-Clause 14.3, 14.6 & 14.8 (IPC & Delayed Payment): Tách riêng phần khối lượng đã thống nhất để phát hành IPC giải ngân trước (không để phần phát sinh đang tranh cãi chặn dòng tiền phần hợp đồng chính); theo dõi mốc chứng nhận 28 ngày & quyền tính lãi chậm trả / giảm tốc (Sub-Clause 16.1).',
+    ],
+    pmp_standards: [
+      'PMBOK Perform Integrated Change Control (CCB): Mọi thay đổi phạm vi/đơn giá phải đi qua quy trình đánh giá tác động tích hợp (Scope – Schedule – Cost – Quality) và cập nhật vào Change Log / Cost Baseline.',
+      'EVM Cost Control (CPI = EV/AC & TCPI): Đo lường chỉ số hiệu quả chi phí CPI, kiểm soát Variance at Completion (VAC) và ưu tiên phân bổ dòng tiền (Cash Flow Prioritization 1–2–3) cho các gói công việc trên đường găng.',
+    ],
+  },
+};
+
 function getEscalationLevel(delayDays) {
   const d = Number(delayDays || 0);
   if (d > 5) {
@@ -146,6 +222,7 @@ function getRelevantPtcContext(alert) {
     matched_procedures: uniqueCats.map((c) => ({
       category: c,
       ...PTC_PROCEDURES[c],
+      ...(FIDIC_PMP_FRAMEWORKS[c] || {}),
     })),
   };
 }
@@ -154,11 +231,13 @@ function getAllPtcProceduresList() {
   return Object.entries(PTC_PROCEDURES).map(([category, info]) => ({
     category,
     ...info,
+    ...(FIDIC_PMP_FRAMEWORKS[category] || {}),
   }));
 }
 
 module.exports = {
   PTC_PROCEDURES,
+  FIDIC_PMP_FRAMEWORKS,
   getEscalationLevel,
   getRelevantPtcContext,
   getAllPtcProceduresList,

@@ -61,7 +61,7 @@ export async function renderAlerts(container, ctx) {
           <span style="font-size:12.5px;color:var(--text-soft);">Hiển thị <strong>${items.length}</strong> vướng mắc</span>
         </div>
         <div class="filter-group">
-          <button class="btn btn-outline btn-sm" id="btn-view-ptc-sop" type="button">📘 Kho Quy trình PTC</button>
+          <button class="btn btn-outline btn-sm" id="btn-view-ptc-sop" type="button">📘 Chuẩn PTC · FIDIC · PMP</button>
           ${
             resolvedCount > 0
               ? `<button class="btn btn-danger-outline btn-sm" id="btn-purge-resolved" type="button">🧹 Xóa mục đã xử lý (${resolvedCount})</button>`
@@ -124,15 +124,15 @@ export async function renderAlerts(container, ctx) {
     try {
       const kb = await API.getPtcKnowledge();
       ctx.openModal(
-        '📘 Kho Quy trình PTC Alliance (Cơ sở AI đề xuất phương án)',
+        '📘 Kho Tri thức Chuẩn PTC Alliance · Hợp đồng FIDIC · PMP/PMBOK®',
         `
         <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
-          <strong>Nguồn quy trình đã tích hợp:</strong>
+          <strong>3 Trụ cột chuẩn AI áp dụng khi đề xuất phương án:</strong>
           <ul style="margin:6px 0 0 18px;padding:0;">
             ${(kb.sources || []).map((s) => `<li>${esc(s)}</li>`).join('')}
           </ul>
         </div>
-        <div class="stack" style="gap:10px;">
+        <div class="stack" style="gap:12px;">
           ${(kb.items || [])
             .map(
               (p) => `
@@ -142,10 +142,19 @@ export async function renderAlerts(container, ctx) {
                 <span class="badge badge-in_progress">${esc(p.sop_code)}</span>
               </div>
               <div style="font-size:12px;color:var(--text-soft);margin-bottom:6px;">
-                <strong>Biểu mẫu:</strong> ${esc((p.forms || []).join(' · '))}
+                <strong>Biểu mẫu PTC:</strong> ${esc((p.forms || []).join(' · '))}
               </div>
+              <div style="font-size:12px;font-weight:700;color:#0f172a;margin:6px 0 3px;">1️⃣ Quy trình PTC Alliance:</div>
               <ul style="margin:0 0 6px 18px;padding:0;font-size:12.5px;color:var(--text-muted);">
-                ${(p.escalation_rules || []).map((r) => `<li style="margin-bottom:4px;">${esc(r)}</li>`).join('')}
+                ${(p.escalation_rules || []).slice(0, 3).map((r) => `<li style="margin-bottom:3px;">${esc(r)}</li>`).join('')}
+              </ul>
+              <div style="font-size:12px;font-weight:700;color:#b45309;margin:6px 0 3px;">2️⃣ Quản lý Hợp đồng FIDIC:</div>
+              <ul style="margin:0 0 6px 18px;padding:0;font-size:12.5px;color:var(--text-muted);">
+                ${(p.fidic_clauses || []).map((r) => `<li style="margin-bottom:3px;">${esc(r)}</li>`).join('')}
+              </ul>
+              <div style="font-size:12px;font-weight:700;color:#1d4ed8;margin:6px 0 3px;">3️⃣ Tiêu chuẩn Quản lý Dự án PMP / PMBOK®:</div>
+              <ul style="margin:0 0 6px 18px;padding:0;font-size:12.5px;color:var(--text-muted);">
+                ${(p.pmp_standards || []).map((r) => `<li style="margin-bottom:3px;">${esc(r)}</li>`).join('')}
               </ul>
               <div style="font-size:11.5px;color:var(--erp);font-weight:600;">🎯 KPI: ${esc(p.kpi_targets || '')}</div>
             </div>
@@ -351,14 +360,14 @@ function renderAlertCard(a) {
       <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
         <div class="filter-group">
           <button class="btn btn-primary btn-xs" data-action="run-ai-plans" data-alert-id="${a.id}" type="button">
-            ✨ Chạy AI đề xuất (theo Quy trình PTC)
+            ✨ Chạy AI đề xuất (PTC · FIDIC · PMP)
           </button>
           ${
             plans.length > 0
               ? `<button class="btn btn-outline btn-xs" data-action="toggle-plans" data-alert-id="${a.id}" type="button">
                   ${showPlans ? `▲ Ẩn phương án (${plans.length})` : `💡 Xem phương án đã tạo (${plans.length})`}
                 </button>`
-              : '<span style="font-size:12px;color:var(--text-soft);">Đang ẩn — bấm nút bên cạnh để AI đề xuất chuẩn QT-QLDA-01 & QT-2026 PTC.</span>'
+              : '<span style="font-size:12px;color:var(--text-soft);">Đang ẩn — bấm nút bên cạnh để AI đề xuất đủ 3 chuẩn: PTC Alliance · Hợp đồng FIDIC · PMP/PMBOK®.</span>'
           }
         </div>
         <button class="btn btn-outline btn-xs" data-action="add-manual-plan" data-alert-id="${a.id}" type="button">+ Thêm phương án thủ công</button>

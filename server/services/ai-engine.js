@@ -498,6 +498,180 @@ function saveAlertRecord(db, alertData, engineUsed) {
   return { alertId: Number(info.lastInsertRowid), created: true, merged: false };
 }
 
+function buildFidicAndPmpPlans(alert) {
+  const cat = alert.category || 'Tiến độ';
+  const delay = Number(alert.delay_days || 0);
+  const proj = alert.project_name || 'Dự án';
+  const owner = alert.owner || 'PM / Phòng Hợp đồng (PHĐ)';
+
+  const fidicByCat = {
+    'Tiến độ': {
+      title: `[FIDIC Sub-Clause 8.4, 8.6 & 20.1] Bảo lưu quyền gia hạn EOT (Notice of Claim 28 ngày) & Kiểm soát rủi ro Delay Damages (${proj})`,
+      strategy_type: 'Leo thang lãnh đạo',
+      steps: [
+        'Phát hành Early Warning Notice (FIDIC 2017 Sub-Clause 8.4) và Notice of Claim bằng văn bản trong vòng 28 ngày kể từ khi phát sinh sự kiện chậm trễ (đồng bộ thông báo 03 ngày theo QT-QLDA-01) để tuyệt đối tránh mất quyền khiếu nại (Time-Bar theo Sub-Clause 20.1/20.2).',
+        'Tập hợp Contemporary Records (biên bản bàn giao mặt bằng muộn, email chờ duyệt mẫu/SD, nhật ký thời tiết, ảnh dấu ngày) và chạy Time Impact Analysis (TIA) trên Baseline Schedule để tách bạch Excusable Delay (được EOT) với Concurrent Delay.',
+        'Nếu chậm thuộc trách nhiệm nhà thầu: phát hành Revised Programme (Sub-Clause 8.3 & 8.6) kèm biện pháp Acceleration nhằm ngăn CĐT áp dụng phạt chậm tiến độ Delay Damages (Sub-Clause 8.7).',
+      ],
+      assignee: `PM (${owner}) & Phòng Hợp đồng (PHĐ)`,
+      target_date: dateOffset(2),
+      expected_impact: 'Bảo vệ pháp lý quyền EOT theo FIDIC, không bị Time-Bar và giảm thiểu nguy cơ phạt Delay Damages.',
+      priority: delay >= 3 ? 'P1' : 'P2',
+    },
+    'Nhà thầu phụ': {
+      title: `[FIDIC Sub-Clause 4.4, 15.1–15.3 & 2.5] Notice to Correct, Chốt chứng cứ Contemporary Records & Khấu trừ Back-charge hợp lệ (${proj})`,
+      strategy_type: 'Leo thang lãnh đạo',
+      steps: [
+        'Phát hành Notice to Correct (FIDIC Sub-Clause 15.1) nêu rõ lỗi vi phạm hợp đồng/PO và ấn định thời hạn khắc phục hợp lý làm căn cứ pháp lý chặt chẽ trước khi cắt khối lượng (Sub-Clause 15.2).',
+        'Lập hồ sơ Contemporary Records đầy đủ: biên bản điểm danh quân số hằng ngày, ảnh hiện trường, xác nhận khối lượng hoàn thành đến thời điểm cắt (Valuation at Date of Termination — Sub-Clause 15.3) có chữ ký hoặc chứng kiến 3 bên.',
+        'Tổng hợp toàn bộ chi phí nhân công BCH hỗ trợ và chênh lệch đơn giá thuê TP thay thế để thực hiện quyền Set-off / Back-charge (Sub-Clause 2.5 / 20.2) hợp lệ khi quyết toán tạm.',
+      ],
+      assignee: 'PM, QS & Phòng Hợp đồng (PHĐ)',
+      target_date: dateOffset(2),
+      expected_impact: 'Đảm bảo toàn bộ quy trình phạt, khấu trừ Back-charge và thay thế TP vững chắc về pháp lý hợp đồng FIDIC.',
+      priority: 'P1',
+    },
+    'Nhà máy': {
+      title: `[FIDIC Sub-Clause 7.3, 13.2 & 14.5] Kiểm soát FAT tại xưởng, Value Engineering vật liệu thay thế & Vesting Certificate (${proj})`,
+      strategy_type: 'Điều chỉnh nguồn lực',
+      steps: [
+        'Áp dụng FIDIC Sub-Clause 13.2 (Value Engineering): trình CĐT đề xuất chuyển đổi vật liệu đầu vào (vải/ván/phụ kiện) sang mã tương đương có sẵn bằng văn bản để rút ngắn thời gian sản xuất tại nhà máy.',
+        'Tổ chức Factory Acceptance Test — FAT (Sub-Clause 7.3) và lưu biên bản kiểm tra chất lượng trước khi xuất xưởng để triệt tiêu hàng lỗi trả ngược.',
+        'Với lô hàng sản xuất giá trị lớn tại xưởng chưa kịp lắp do mặt bằng CĐT: lập hồ sơ Vesting Certificate (Sub-Clause 14.5 — định danh hàng, chứng từ sở hữu & bảo hiểm) để đủ điều kiện thanh toán đợt cho hàng tại xưởng.',
+      ],
+      assignee: 'PM, FM & Phòng Hợp đồng (PHĐ)',
+      target_date: dateOffset(3),
+      expected_impact: 'Tháo gỡ nút thắt vật tư theo điều khoản VE và bảo vệ dòng tiền hàng sản xuất tại xưởng theo Sub-Clause 14.5.',
+      priority: 'P2',
+    },
+    'Nhà cung cấp': {
+      title: `[FIDIC Sub-Clause 7.2, 7.5, 8.4(d) & 13.2] Rejection Notice 24h, Value Engineering & Bảo lưu EOT hàng nhập khẩu (${proj})`,
+      strategy_type: 'Khắc phục tức thời',
+      steps: [
+        'Đối chiếu hàng giao với mẫu duyệt (Sub-Clause 7.2) & CO/CQ; phát hành Rejection Notice (Sub-Clause 7.5) trong 24h nếu sai quy cách và kích hoạt điều khoản phạt chậm giao trên PO.',
+        'Trình phương án Value Engineering (Sub-Clause 13.2) đề xuất vật tư thay thế tương đương có sẵn khi NCC gốc trượt lead-time ảnh hưởng đường găng.',
+        'Nếu chậm cung ứng xuất phát từ CĐT chậm duyệt mẫu hoặc sự kiện bất khả kháng/hải quan (Sub-Clause 8.4): lưu thư xác nhận của hãng/NCC và gửi Notice of Claim trong 28 ngày (Sub-Clause 20.1) để bảo lưu EOT.',
+      ],
+      assignee: 'PVT / Mua hàng, PM & PHĐ',
+      target_date: dateOffset(2),
+      expected_impact: 'Chuyển giao trách nhiệm pháp lý đúng bên gây chậm và giữ quyền gia hạn EOT hợp lệ.',
+      priority: 'P2',
+    },
+    'Chất lượng': {
+      title: `[FIDIC Clause 7 & Sub-Clause 10.1] Quản lý Samples/Hold Point & Tách Minor Punch List để cấp Chứng chỉ Bàn giao đúng hạn (${proj})`,
+      strategy_type: 'Khắc phục tức thời',
+      steps: [
+        'Kiểm soát chặt hồ sơ trình mẫu (Sub-Clause 7.2) và yêu cầu nghiệm thu Hold Point (Sub-Clause 7.3); phát hành văn bản nhắc CĐT/TVGS khi quá hạn duyệt để bảo lưu EOT theo Sub-Clause 8.4 & 20.1.',
+        'Với các lỗi hoàn thiện cần sửa (Sub-Clause 7.6 Remedial Work): phân loại rõ tiêu chuẩn kỹ thuật (Spec/Dung sai) để xử lý đúng phạm vi hợp đồng, tránh yêu cầu ngoài Spec không có VO.',
+        'Áp dụng Sub-Clause 10.1 (Taking-Over Certificate): đề nghị tách nhóm lỗi thẩm mỹ nhỏ không ảnh hưởng công năng (Minor Outstanding Work) sang danh mục khắc phục sau bàn giao để ký Chứng chỉ Bàn giao đúng mốc HĐ, chặn phạt LD.',
+      ],
+      assignee: 'PM, QA/QC & PHĐ',
+      target_date: dateOffset(2),
+      expected_impact: 'Chốt mốc Taking-Over đúng hạn theo FIDIC Sub-Clause 10.1, ngăn phạt chậm tiến độ do các lỗi snag nhỏ.',
+      priority: 'P2',
+    },
+    'Chi phí': {
+      title: `[FIDIC Clause 12.3, 13 & 14.3–14.8] Chuẩn hóa Variation Order, Star Rate & Tách dòng tiền IPC không bị treo (${proj})`,
+      strategy_type: 'Leo thang lãnh đạo',
+      steps: [
+        'Yêu cầu Engineer’s Instruction / Variation Order bằng văn bản theo Sub-Clause 13.1 & 13.3 trước khi triển khai phát sinh (tránh Constructive Change bị từ chối thanh toán khi quyết toán).',
+        'Lập hồ sơ định giá theo đúng Sub-Clause 12.3: ưu tiên đơn giá BOQ HĐ, đơn giá tương tự hoặc thuyết minh Star Rate (chi phí thực tế + overhead/markup + báo giá NCC chứng minh).',
+        'Áp dụng Sub-Clause 14.3 & 14.6: tách riêng phần khối lượng đã xác nhận để phát hành IPC thanh toán trước (không để phần VO chưa chốt giữ lại toàn bộ đợt thanh toán), theo dõi mốc giải ngân 28 ngày & quyền Financing Charges (Sub-Clause 14.8).',
+      ],
+      assignee: 'PM, QS & PHĐ',
+      target_date: dateOffset(2),
+      expected_impact: 'Bảo vệ 100% giá trị phát sinh hợp lệ và giữ dòng tiền IPC thông suốt theo chuẩn FIDIC.',
+      priority: 'P1',
+    },
+  };
+
+  const pmpByCat = {
+    'Tiến độ': {
+      title: `[PMP / PMBOK®] Nén tiến độ (Fast-Tracking & Crashing CPM) + Kiểm soát EVM (SPI/EAC) (${proj})`,
+      strategy_type: 'Điều chỉnh nguồn lực',
+      steps: [
+        'Xác định chính xác chuỗi công việc có Total Float ≤ 0 trên Critical Path (CPM); chỉ áp dụng Crashing (tăng ca/bổ sung nhân lực) vào các hạng mục đường găng có tỷ số chi phí/ngày rút ngắn (Cost Slope) thấp nhất.',
+        'Áp dụng Fast-Tracking: tổ chức thi công cuốn chiếu song song các khu/căn đã đủ điều kiện mặt bằng thay vì chờ toàn khu, đi kèm kiểm soát rủi ro Rework bằng Hold Point.',
+        'Đo lường SPI = EV/PV và dự báo EAC(t) hằng tuần; cập nhật Risk Register (Trigger Condition, Risk Owner) và kích hoạt Contingency/Schedule Reserve (buffer 10%).',
+      ],
+      assignee: `PM & PC (${proj})`,
+      target_date: dateOffset(2),
+      expected_impact: 'Tối ưu chi phí nén tiến độ theo chuẩn PMP, đưa SPI tiến về ≥ 0,95 mà không gây phát sinh chi phí dàn trải.',
+      priority: 'P2',
+    },
+    'Nhà thầu phụ': {
+      title: `[PMP / PMBOK®] Phân tích Make-or-Buy & Kiểm soát hiệu suất Procurement (PPC / Risk Transfer) (${proj})`,
+      strategy_type: 'Điều chỉnh nguồn lực',
+      steps: [
+        'Thực hiện Make-or-Buy Analysis định lượng: so sánh tổng chi phí, thời gian huy động và rủi ro chất lượng giữa (A) ký PO thầu phụ mới vs (B) BCH tự tổ chức nhân công thực hiện.',
+        'Chạy Procurement Performance Review hằng tuần đo PPC (≥ 80%), năng suất thực tế/định mức và gắn giải ngân theo Milestone đã nghiệm thu (Risk Transfer).',
+        'Ghi nhận nguyên nhân yếu kém & bài học kiểm soát thầu phụ vào Lessons Learned Register để loại khỏi danh sách thầu phụ ưu tiên cho các dự án sau.',
+      ],
+      assignee: 'PM, QS & P.KSCP',
+      target_date: dateOffset(3),
+      expected_impact: 'Ra quyết định thay thế hay tự làm dựa trên số liệu định lượng chuẩn PMP, kiểm soát chặt chi phí & tiến độ.',
+      priority: 'P2',
+    },
+    'Nhà máy': {
+      title: `[PMP / PMBOK®] Resource Leveling tải xưởng, Batch Splitting & Đồng bộ Kanban Off-site/On-site (${proj})`,
+      strategy_type: 'Điều chỉnh nguồn lực',
+      steps: [
+        'Thực hiện Resource Leveling & Smoothing trên biểu đồ tải xưởng theo tuần; chia nhỏ lô sản xuất (Batch Splitting) theo thứ tự ưu tiên căn/khu của công trường.',
+        'Áp dụng Make-or-Buy để thuê gia công ngoài (Outsourcing) các cấu kiện tiêu chuẩn nhằm giải tỏa nút cổ chai (Bottleneck) tại xưởng nội bộ.',
+        'Đồng bộ Pull System giữa lịch hoàn thiện mặt bằng (On-site) và lịch xuất xưởng (Off-site) qua Look-ahead 2 tuần để giảm tồn kho & hư hỏng.',
+      ],
+      assignee: 'FM, PM & PC',
+      target_date: dateOffset(2),
+      expected_impact: 'Cân bằng tải sản xuất chuẩn PMP, tăng tốc độ giao hàng cuốn chiếu và giảm lãng phí chờ đợi.',
+      priority: 'P2',
+    },
+    'Nhà cung cấp': {
+      title: `[PMP / PMBOK®] Quản trị rủi ro chuỗi cung ứng (Dual-Sourcing & Backward Pass Expediting) (${proj})`,
+      strategy_type: 'Phòng ngừa tái diễn',
+      steps: [
+        'Thiết lập Dual-Sourcing (NCC chính + NCC dự phòng cấp 2) cho mọi hạng mục Long-lead nằm trên đường găng CPM để loại bỏ điểm lỗi đơn (Single Point of Failure).',
+        'Áp dụng Expediting theo mốc trung gian lập ngược (PO → Nguyên liệu → Sản xuất → QC → Vận chuyển → Thông quan → Công trường) thay vì chỉ kiểm tra ngày giao cuối.',
+        'Cập nhật Risk Register cho chuỗi cung ứng (Xác suất × Tác động) và dự phòng 3–5% vật tư cùng lô tránh rủi ro lệch màu/thiếu hụt khi sửa Defect.',
+      ],
+      assignee: 'PVT / Mua hàng & PC',
+      target_date: dateOffset(3),
+      expected_impact: 'Chủ động phát hiện trễ chuỗi cung ứng sớm trước 7–14 ngày và luôn có nguồn thay thế sẵn sàng.',
+      priority: 'P2',
+    },
+    'Chất lượng': {
+      title: `[PMP / PMBOK®] Phân tích nguyên nhân gốc (5 Whys / Pareto 80-20) & Tối ưu Cost of Quality (${proj})`,
+      strategy_type: 'Phòng ngừa tái diễn',
+      steps: [
+        'Áp dụng biểu đồ Pareto 80/20 và phân tích 5 Whys / Fishbone để tìm 20% nguyên nhân gốc gây ra 80% lỗi Defect / vướng duyệt mẫu lặp lại (thiết kế, vật tư hay tay nghề).',
+        'Áp dụng Cost of Quality (CoQ): chuyển dịch từ chi phí sửa lỗi (Failure Cost) sang kiểm tra phòng ngừa tại nguồn (ITP, Mock-up, Hold Point, Checklist nghiệm thu từng bước).',
+        'Cập nhật bảng tiêu chuẩn phòng ngừa vào Lessons Learned Register và huấn luyện nhanh 15 phút đầu ca (Toolbox Talk) cho tổ đội trước khi triển khai đại trà.',
+      ],
+      assignee: 'QA/QC, SM & PM',
+      target_date: dateOffset(3),
+      expected_impact: 'Giảm mạnh tỷ lệ lỗi lặp lại và chi phí Rework, nâng First-Time Pass Rate ≥ 90%.',
+      priority: 'P2',
+    },
+    'Chi phí': {
+      title: `[PMP / PMBOK®] Integrated Change Control (CCB) & Quản trị dòng tiền EVM (CPI / TCPI) (${proj})`,
+      strategy_type: 'Phòng ngừa tái diễn',
+      steps: [
+        'Đưa mọi thay đổi khối lượng/đơn giá qua quy trình Perform Integrated Change Control: đánh giá đủ 4 chiều (Scope – Schedule – Cost – Quality) trước khi trình duyệt & cập nhật Cost Baseline.',
+        'Tính toán CPI = EV/AC và TCPI cho từng gói thầu để phát hiện sớm hạng mục vượt dự toán (Cost Overrun) và điều chỉnh biện pháp thi công/vật liệu kịp thời.',
+        'Phân bổ ngân sách & thứ tự thanh toán theo nguyên tắc ưu tiên đường găng (Critical Path Cash Flow), cập nhật Change Log & Cost Forecast hằng tuần.',
+      ],
+      assignee: 'PM, QS & P.KSCP',
+      target_date: dateOffset(3),
+      expected_impact: 'Kiểm soát chặt CPI ≥ 1,0, ngăn trượt ngân sách và minh bạch toàn bộ hồ sơ thay đổi dự án.',
+      priority: 'P2',
+    },
+  };
+
+  return [
+    fidicByCat[cat] || fidicByCat['Tiến độ'],
+    pmpByCat[cat] || pmpByCat['Tiến độ'],
+  ];
+}
+
 function buildHeuristicPlans(alert) {
   const cat = alert.category || 'Tiến độ';
   const delay = Number(alert.delay_days || 0);
@@ -505,156 +679,100 @@ function buildHeuristicPlans(alert) {
   const escLevel = ptc.escalation;
   const owner = alert.owner || 'PM / Chỉ huy trưởng (SM)';
   const isRepeat3 = /lần 3|22 ngày|bỏ ngang|chưa tăng thêm/i.test(`${alert.title} ${alert.root_cause}`);
+  const [fidicPlan, pmpPlan] = buildFidicAndPmpPlans(alert);
 
+  let ptcPrimaryPlan;
   if (cat === 'Nhà máy') {
-    return [
-      {
-        title: `[QT-QLDA-01 ${escLevel.level}] Chốt tải xưởng (1 ngày), tách lô đủ vật tư xuất cuốn chiếu & cập nhật ERP (${alert.project_name})`,
-        strategy_type: 'Khắc phục tức thời',
-        steps: [
-          `Ghi nhận ngay vào Nhật ký vướng mắc BM-QLDA-09 & Báo cáo đặt hàng NM (16h). Yêu cầu FM xác nhận tải xưởng trong 01 ngày theo Mục 6.4e QT-QLDA-01 và cập nhật trạng thái lên hệ thống ERP + 05 PRODUCTION TRACKING.`,
-          `Tách riêng nhóm hạng mục đã đủ vật tư/vải để xưởng sản xuất & xuất kho cuốn chiếu trước (kiểm QC 100% theo BM-QLDA-04); với phần vượt tải hoặc trễ > 3 ngày, PM lập Recovery Plan trong 48h và giao Phòng Mua hàng thuê xưởng vệ tinh / gia công ngoài.`,
-          `Đặt lịch xe vận chuyển trước ≥ 48h, kiểm nhận tại công trường theo BM-QLDA-15 (lập biên bản thiếu/lỗi trong 24h) và đối chiếu mặt bằng sẵn sàng của SM trước khi xuất xưởng.`,
-        ],
-        assignee: `PM (${owner}) & Quản lý Sản xuất (FM) · PC theo dõi`,
-        target_date: dateOffset(1),
-        expected_impact: `Mở khóa xuất xưởng cuốn chiếu trong 48h theo QT-QLDA-01 (${escLevel.level}), bảo vệ mốc giao hàng CĐT.`,
-        priority: 'P1',
-      },
-      {
-        title: '[TC/QT-01 & QT Đặt hàng NM Rev.03] Khóa hồ sơ VO/mẫu vật liệu thay thế & báo cáo BGĐ (nếu trễ > 5 ngày)',
-        strategy_type: delay > 5 ? 'Leo thang lãnh đạo' : 'Điều chỉnh nguồn lực',
-        steps: [
-          `Kiểm tra đủ 4 điều kiện sản xuất (Bản vẽ A/B BM-QLDA-13, Mẫu duyệt BM-QLDA-03, QS xác nhận KL, VO đã ký BM-QLDA-06) — tuân thủ "Không chữ ký – Không sản xuất" đối với hạng mục phát sinh.`,
-          `Nếu kẹt vải/vật tư đầu vào dài ngày, NM & PVT báo ngay PM/PD trình CĐT phương án vật liệu tương đương có sẵn (kèm bảng so sánh thông số) hoặc bảo lưu quyền gia hạn EOT (gửi văn bản CĐT trong 03 ngày theo BM-QLDA-11).`,
-          delay > 5
-            ? 'Do trễ > 5 ngày (Cảnh báo Mức 3 QT-QLDA-01), PM báo cáo trực tiếp GĐTC/BGĐ trong 24h để điều phối nguồn lực cấp Công ty và làm việc trực tiếp với CĐT.'
-            : 'Cập nhật lịch xuất xưởng mới vào Kế hoạch cuốn chiếu 2 tuần (Look-ahead thứ Sáu) và BM-QLDA-05 hằng ngày trước 17h30.',
-        ],
-        assignee: 'PM, FM, PVT & GĐTC (khi Mức 3)',
-        target_date: dateOffset(2),
-        expected_impact: 'Đảm bảo đúng pháp lý hồ sơ VO/EOT và chấm dứt rủi ro dừng dây chuyền tại nhà máy.',
-        priority: 'P2',
-      },
-    ];
-  }
-
-  if (cat === 'Nhà thầu phụ') {
-    return [
-      {
-        title: `[QT-QLDA-01 Mục 6.5 & QT-2026 QTT] Lập BM-01 ghi nhận vi phạm & phát hành công văn cảnh báo ${isRepeat3 ? 'lần 3 (BM-03)' : 'lần 1–2 (BM-02)'} (${alert.project_name})`,
-        strategy_type: 'Khắc phục tức thời',
-        steps: [
-          `Bước 1 (BM-01): SM/BCH lập Biên bản hiện trường ghi nhận chính xác quân số thực tế (< 80% cam kết) / tỷ lệ hoàn thành kế hoạch tuần PPC (< 80%), tập hợp đầy đủ chứng cứ (ảnh hiện trường có dấu ngày, nhật ký công trường, PO/HĐ, tiến độ cam kết).`,
-          `Bước 2–3 (${isRepeat3 ? 'BM-03' : 'BM-02'}): BCH gửi email/công văn cảnh báo chính thức cho Thầu phụ (Cc: PHĐ, P.KSCP/PVT, P.GĐTC/GĐTC) yêu cầu tăng đủ nhân lực trong 48 giờ; nếu PPC < 80% 2 tuần liên tiếp thì PM tạm giữ thanh toán đợt kế tiếp (BM-QLDA-18).`,
-          `Nếu BCH phải bố trí nhân công hỗ trợ giữ đường găng: lập biên bản xác nhận khối lượng & chi phí nhân công hỗ trợ hằng ngày có chữ ký xác nhận để khấu trừ trực tiếp vào thanh toán của TP theo TC/QT-01.`,
-        ],
-        assignee: `PM & CHT/SM (${owner}) · Cc: PHĐ, P.KSCP, P.GĐTC/GĐTC`,
-        target_date: dateOffset(1),
-        expected_impact: 'Tạo đủ hồ sơ pháp lý chuẩn Alliance (BM-01/02/03), buộc TP tăng quân trong 48h và bảo vệ tiến độ công trường.',
-        priority: 'P1',
-      },
-      {
-        title: '[BCH-PHĐ-P.KSCP/QT/2026 Bước 2.2 → Bước 9] Chuẩn bị Quyết toán tạm & Cắt giảm khối lượng giao TP mới / BCH tự thực hiện',
-        strategy_type: 'Leo thang lãnh đạo',
-        steps: [
-          `Gửi ngay Đơn hàng khối lượng dang dở dự kiến (BM-06) về P.KSCP (Cc: PHĐ, P.GĐTC/GĐTC) sau cảnh báo lần 2 để P.KSCP chuẩn bị sẵn danh sách 3 TP thay thế trong 04 PROCUREMENT TRACKING.`,
-          `PM/CHT + QS phối hợp P.KSCP & PHĐ lập Bảng KL Quyết toán tạm (BM-05), kiểm tra giá trị còn lại của TP có đủ chịu phạt vi phạm HĐ (12% giá trị QTT) + chi phí phát sinh thay thế, rồi trình P.GĐTC/GĐTC phê duyệt (Bước 4–5).`,
-          `Sau khi duyệt: BCH gửi thông báo cắt KL ấn định hạn phản hồi & bàn giao mặt bằng (Bước 6); PHĐ phát hành công văn chính thức và P.KSCP ký PO cho TP mới hoặc bàn giao ngân sách cho BCH tự thi công (Bước 8–9).`,
-        ],
-        assignee: 'PM, QS, P.KSCP, PHĐ → Trình P.GĐTC/GĐTC phê duyệt',
-        target_date: dateOffset(3),
-        expected_impact: 'Chủ động cắt khối lượng đúng quy trình 9 bước, thu hồi đủ chi phí phát sinh & phạt 12%, không vỡ mốc bàn giao.',
-        priority: isRepeat3 ? 'P1' : 'P2',
-      },
-    ];
-  }
-
-  if (cat === 'Nhà cung cấp') {
-    return [
-      {
-        title: `[QT-QLDA-01 Mục 6.4e & TC-QT-02] Đôn đốc giao hàng cuốn chiếu trên BM-QLDA-14 & phát hành cảnh báo NCC (${alert.project_name})`,
-        strategy_type: 'Khắc phục tức thời',
-        steps: [
-          `PVT/Phòng Mua hàng cập nhật ngay trạng thái đơn hàng vào BM-QLDA-14 & 03 MATERIAL PROCUREMENT PLAN, báo PC ghi vào Nhật ký vướng mắc BM-QLDA-09 (mục cần xử lý trong 24h).`,
-          `Làm việc trực tiếp với quản lý NCC chốt lịch giao cuốn chiếu ưu tiên trước các mã hàng đang chặn đường găng thi công/sản xuất (đảm bảo vật tư về kho trước ngày cần ≥ 03 ngày và đặt dự phòng 3–5% cùng lô).`,
-          `Nếu NCC chậm quá mốc cam kết (lần 2–3): phát hành công văn cảnh báo theo BM-02/BM-03 (Cc: PHĐ, PVT, P.GĐTC/GĐTC) và đối chiếu điều khoản phạt chậm giao trên PO; khi hàng về kiểm nhận ngay theo BM-QLDA-15 (lập biên bản thiếu/lỗi trong 24h).`,
-        ],
-        assignee: `PVT / Mua hàng (${owner}) · PC theo dõi BM-QLDA-14`,
-        target_date: dateOffset(1),
-        expected_impact: 'Giải phóng vật tư đường găng ngay trong 24–48h, đưa tỷ lệ giao đúng hạn về KPI ≥ 95%.',
-        priority: 'P1',
-      },
-      {
-        title: '[BCH-PHĐ-P.KSCP/QT/2026 & TC-QT-02] Kích hoạt NCC dự phòng từ danh sách 3 báo giá & chốt vật liệu tương đương (VE)',
-        strategy_type: 'Điều chỉnh nguồn lực',
-        steps: [
-          `Gửi biểu mẫu BM-06 (khối lượng còn thiếu) về PVT để kích hoạt NCC cấp 2 từ danh sách NCC đã duyệt / 3 báo giá cạnh tranh.`,
-          `Với vật tư nhập khẩu/long-lead bị trễ ngoài kiểm soát: lập bảng so sánh thông số kỹ thuật + đơn giá vật liệu tương đương (BM-QLDA-03) trình CĐT duyệt chuyển đổi, đồng thời phát hành thông báo bảo lưu EOT nếu CĐT chậm duyệt mẫu > 10 ngày.`,
-        ],
-        assignee: 'Trưởng phòng Vật tư (PVT) & PM',
-        target_date: dateOffset(3),
-        expected_impact: 'Loại bỏ rủi ro đứt gãy nguồn cung đơn lẻ, giữ vững tiến độ Look-ahead 2 tuần.',
-        priority: 'P2',
-      },
-    ];
-  }
-
-  if (cat === 'Chất lượng') {
-    return [
-      {
-        title: `[QT-QLDA-01 Mục 6.2/6.3/Bước 6 & SD/MVL-QT-2026] Chốt hồ sơ trình duyệt (SD/Mẫu) hoặc xử lý Defect 100% trong 48–72h (${alert.project_name})`,
-        strategy_type: 'Khắc phục tức thời',
-        steps: [
-          `Với Shop Drawing / Mẫu vật liệu: cập nhật ngay trạng thái vào BM-QLDA-13 (01 MA TRACKING / 02 SD TRACKING); kiểm tra 3 lớp nội bộ (SD → Trưởng nhóm KT → PM), sửa trình lại trong 02 ngày (trạng thái B) hoặc 03 ngày (trạng thái C) kèm bảng so sánh VE & đơn giá tham chiếu nếu CĐT hỏi giá.`,
-          `Với Mẫu duyệt: chuẩn bị đủ 03 bộ mẫu đối chứng có tem & chữ ký (CĐT – Công trường – Xưởng/NCC) theo BM-QLDA-03; nếu CĐT chậm phản hồi quá 05 ngày (SD) hoặc 10 ngày (Mẫu) → gửi văn bản nhắc ngay & ghi BM-QLDA-09 để làm căn cứ EOT.`,
-          `Với Defect / Punch List tại công trường: QA/QC & SM lập danh mục lỗi theo BM-QLDA-07 / TC/QT-01/M25, cử đội thợ chuyên trách khắc phục dứt điểm 100% trong 48–72h, nghiệm thu cuốn chiếu từng căn theo BM-QLDA-17 & khóa phòng bảo vệ thành phẩm.`,
-        ],
-        assignee: `QA/QC, PTK & SM (${owner})`,
-        target_date: dateOffset(2),
-        expected_impact: 'Mở khóa duyệt SD/Mẫu đúng SLA (2–3 ngày) và đóng 100% Punch List/Defect trong 72 giờ theo KPI QT-QLDA-01.',
-        priority: 'P1',
-      },
-    ];
-  }
-
-  if (cat === 'Chi phí') {
-    return [
-      {
-        title: `[QT-QLDA-01 Bước 5 & TC-QT-QS] Chốt hồ sơ VO/EOT trong 24–48h & sắp xếp thứ tự ưu tiên tạm ứng 1–2–3 (${alert.project_name})`,
-        strategy_type: 'Khắc phục tức thời',
-        steps: [
-          `Đối với Phát sinh (VO): PM & QS lập ngay Phiếu BM-QLDA-06, đánh giá đủ 02 yếu tố Chi phí + Thời gian gia hạn (EOT) trong 24–48h, cập nhật lên hệ thống ERP (TC-QT-QS) & 07 VO SUMMARY; tuân thủ "Không chữ ký – Không thi công" trừ khi có chỉ đạo văn bản của GĐTC.`,
-          `Đối với Hồ sơ Tạm ứng / Thanh toán (FORM ĐNTU-GIAI CHI-ĐNTT & 08 IPC REGISTER): bổ sung cột thứ tự ưu tiên 1–2–3 (1: lương công nhân/tổ đội đường găng, 2: vật tư gấp, 3: nhà thầu khác) gửi PKT & trình ký bản scan khẩn nếu liên quan lương tuần.`,
-          `Đảm bảo tạm ứng không vượt tiến độ thực tế đã nghiệm thu; các VO chờ CĐT duyệt quá 05 ngày đưa ngay vào BM-QLDA-09 và Báo cáo vướng mắc 16h Thứ 5.`,
-        ],
-        assignee: `PM, QS (${owner}) · Phối hợp P.KSCP & PKT`,
-        target_date: dateOffset(1),
-        expected_impact: 'Giải phóng dòng tiền đúng thứ tự ưu tiên, bảo vệ pháp lý chi phí phát sinh & EOT với CĐT.',
-        priority: 'P1',
-      },
-    ];
-  }
-
-  return [
-    {
-      title: `[QT-QLDA-01 ${escLevel.level}] Kích hoạt cơ chế xử lý lệch tiến độ & lập Recovery Plan (${alert.project_name})`,
+    ptcPrimaryPlan = {
+      title: `[Quy trình PTC · QT-QLDA-01 ${escLevel.level}] Chốt tải xưởng (1 ngày), tách lô đủ vật tư xuất cuốn chiếu & cập nhật ERP (${alert.project_name})`,
+      strategy_type: 'Khắc phục tức thời',
+      steps: [
+        'Ghi nhận ngay vào Nhật ký vướng mắc BM-QLDA-09 & Báo cáo đặt hàng NM (16h). Yêu cầu FM xác nhận tải xưởng trong 01 ngày theo Mục 6.4e QT-QLDA-01 và cập nhật trạng thái lên ERP + 05 PRODUCTION TRACKING.',
+        'Tách riêng nhóm hạng mục đã đủ vật tư/vải để xưởng sản xuất & xuất kho cuốn chiếu trước (kiểm QC 100% theo BM-QLDA-04); với phần vượt tải hoặc trễ > 3 ngày, PM lập Recovery Plan trong 48h và thuê xưởng vệ tinh.',
+        'Đặt lịch xe vận chuyển trước ≥ 48h, kiểm nhận tại công trường theo BM-QLDA-15 (lập biên bản thiếu/lỗi trong 24h) và đối chiếu mặt bằng sẵn sàng của SM trước khi xuất xưởng.',
+      ],
+      assignee: `PM (${owner}) & Quản lý Sản xuất (FM) · PC theo dõi`,
+      target_date: dateOffset(1),
+      expected_impact: `Mở khóa xuất xưởng cuốn chiếu trong 48h đúng quy trình PTC (${escLevel.level}), bảo vệ mốc giao hàng CĐT.`,
+      priority: 'P1',
+    };
+  } else if (cat === 'Nhà thầu phụ') {
+    ptcPrimaryPlan = {
+      title: `[Quy trình PTC · QT-QLDA-01 Mục 6.5 & QT-2026 QTT] Lập BM-01, cảnh báo ${isRepeat3 ? 'lần 3 (BM-03)' : 'lần 1–2 (BM-02)'} & chuẩn bị BM-06 cắt khối lượng (${alert.project_name})`,
+      strategy_type: 'Khắc phục tức thời',
+      steps: [
+        'Bước 1 (BM-01): SM/BCH lập Biên bản hiện trường ghi nhận quân số thực tế (< 80% cam kết) / PPC (< 80%), tập hợp đầy đủ ảnh dấu ngày, nhật ký công trường, PO/HĐ và tiến độ cam kết.',
+        `Bước 2–3 (${isRepeat3 ? 'BM-03' : 'BM-02'}): BCH gửi công văn cảnh báo TP (Cc: PHĐ, P.KSCP/PVT, P.GĐTC/GĐTC) yêu cầu tăng quân trong 48h; gửi ngay BM-06 (ĐH KL dang dở dự kiến) về P.KSCP sau lần 2 và tạm giữ thanh toán đợt kế tiếp (BM-QLDA-18).`,
+        'Nếu TP vẫn không đáp ứng: PM/CHT + QS phối hợp P.KSCP & PHĐ chốt Bảng KL Quyết toán tạm (BM-05), kiểm tra đủ phạt 12% giá trị QTT + chi phí thay thế, trình P.GĐTC/GĐTC duyệt cắt KL (Bước 4–9 BCH-PHĐ-P.KSCP/QT/2026).',
+      ],
+      assignee: `PM & CHT/SM (${owner}) · Cc: PHĐ, P.KSCP, P.GĐTC/GĐTC`,
+      target_date: dateOffset(1),
+      expected_impact: 'Đủ bộ hồ sơ pháp lý PTC (BM-01→BM-06), buộc TP tăng quân trong 48h hoặc chủ động cắt KL không vỡ tiến độ.',
+      priority: 'P1',
+    };
+  } else if (cat === 'Nhà cung cấp') {
+    ptcPrimaryPlan = {
+      title: `[Quy trình PTC · QT-QLDA-01 Mục 6.4e & TC-QT-02] Đôn đốc giao hàng cuốn chiếu trên BM-QLDA-14 & kích hoạt NCC dự phòng (${alert.project_name})`,
+      strategy_type: 'Khắc phục tức thời',
+      steps: [
+        'PVT/Mua hàng cập nhật trạng thái đơn hàng vào BM-QLDA-14 & 03 MATERIAL PROCUREMENT PLAN, báo PC ghi vào BM-QLDA-09 và chốt lịch giao cuốn chiếu ưu tiên các mã vật tư đường găng (về kho trước ≥ 03 ngày).',
+        'Nếu NCC chậm lặp lại (lần 2–3): phát hành công văn cảnh báo BM-02/BM-03 (Cc: PHĐ, PVT, P.GĐTC/GĐTC) và gửi BM-06 về PVT kích hoạt NCC cấp 2 từ danh sách 3 báo giá đã duyệt.',
+        'Kiểm nhận hàng ngay khi giao theo BM-QLDA-15 đối chiếu mẫu đối chứng + CO/CQ, lập biên bản thiếu/lỗi trong 24h và đặt dự phòng 3–5% cùng lô.',
+      ],
+      assignee: `PVT / Mua hàng (${owner}) · PC theo dõi BM-QLDA-14`,
+      target_date: dateOffset(1),
+      expected_impact: 'Giải phóng vật tư đường găng trong 24–48h, đưa tỷ lệ giao đúng hạn đạt KPI ≥ 95%.',
+      priority: 'P1',
+    };
+  } else if (cat === 'Chất lượng') {
+    ptcPrimaryPlan = {
+      title: `[Quy trình PTC · QT-QLDA-01 & SD/MVL-QT-2026] Chốt hồ sơ trình duyệt (BM-QLDA-03/13) hoặc đóng 100% Defect trong 48–72h (${alert.project_name})`,
+      strategy_type: 'Khắc phục tức thời',
+      steps: [
+        'Với SD/Mẫu vật liệu: cập nhật BM-QLDA-13 (01 MA / 02 SD TRACKING), kiểm tra 3 lớp nội bộ, sửa trình lại trong 02 ngày (trạng thái B) / 03 ngày (trạng thái C) kèm 03 bộ mẫu đối chứng (BM-QLDA-03); nhắc văn bản CĐT nếu quá 05 ngày (SD) / 10 ngày (Mẫu).',
+        'Với Defect / Punch List công trường: QA/QC & SM lập BM-QLDA-07 / TC/QT-01/M25, cử đội chuyên trách xử lý dứt điểm 100% trong 48–72h, hoàn thiện dứt điểm từng căn (BM-QLDA-17) rồi mới chuyển tổ đội.',
+        'Nghiệm thu cuốn chiếu từng khu vực (gửi BM-QLDA-16 cho TVGS trước 24h), khóa phòng & ghi sổ ra vào bảo vệ thành phẩm.',
+      ],
+      assignee: `QA/QC, PTK & SM (${owner})`,
+      target_date: dateOffset(2),
+      expected_impact: 'Đạt KPI duyệt SD/Mẫu đúng hạn và đóng 100% Punch List trong 72h theo QT-QLDA-01.',
+      priority: 'P1',
+    };
+  } else if (cat === 'Chi phí') {
+    ptcPrimaryPlan = {
+      title: `[Quy trình PTC · QT-QLDA-01 Bước 5 & TC-QT-QS] Lập VO/EOT trong 24–48h (BM-QLDA-06) & gắn ưu tiên 1–2–3 tạm ứng (${alert.project_name})`,
+      strategy_type: 'Khắc phục tức thời',
+      steps: [
+        'Với Phát sinh (VO): PM & QS lập Phiếu BM-QLDA-06 đánh giá đủ Chi phí + EOT trong 24–48h, cập nhật ERP (TC-QT-QS) & 07 VO SUMMARY; tuân thủ "Không chữ ký – Không thi công" trừ khi có chỉ đạo văn bản của GĐTC.',
+        'Với Tạm ứng / Thanh toán (FORM ĐNTU-GIAI CHI-ĐNTT & 08 IPC REGISTER): bổ sung cột thứ tự ưu tiên 1–2–3 (1: lương công nhân/tổ đội đường găng, 2: vật tư gấp, 3: nhà thầu khác) gửi PKT trình ký khẩn.',
+        'Đảm bảo tạm ứng không vượt tiến độ thực tế đã nghiệm thu; VO chờ CĐT > 05 ngày đưa vào BM-QLDA-09 & Báo cáo vướng mắc 16h Thứ 5.',
+      ],
+      assignee: `PM, QS (${owner}) · Phối hợp P.KSCP & PKT`,
+      target_date: dateOffset(1),
+      expected_impact: 'Giải ngân đúng ưu tiên, giữ dòng tiền công trường và bảo vệ pháp lý chi phí phát sinh.',
+      priority: 'P1',
+    };
+  } else {
+    ptcPrimaryPlan = {
+      title: `[Quy trình PTC · QT-QLDA-01 ${escLevel.level}] Kích hoạt cơ chế xử lý lệch tiến độ & lập Recovery Plan (${alert.project_name})`,
       strategy_type: delay > 5 ? 'Leo thang lãnh đạo' : 'Khắc phục tức thời',
       steps: [
-        `Ghi nhận ngay vào Nhật ký vướng mắc BM-QLDA-09 (có người xử lý & hạn trong 24h) và cập nhật Ma trận căn/phòng BM-QLDA-10; đưa vào Báo cáo tổng hợp ngày trước 08h30 sáng (BM-QLDA-05).`,
+        'Ghi nhận ngay vào Nhật ký vướng mắc BM-QLDA-09 (có người xử lý & hạn trong 24h) và Ma trận căn/phòng BM-QLDA-10; đưa vào Báo cáo ngày trước 08h30 sáng (BM-QLDA-05).',
         delay > 5
-          ? 'Áp dụng Cảnh báo Mức 3 (trễ > 5 ngày): PM báo cáo trực tiếp BGĐ/GĐTC trong 24h để huy động nguồn lực cấp Công ty, phê duyệt Recovery Plan (tăng ca đêm, 2–3 ca, bổ sung TP/xưởng vệ tinh) và làm việc với CĐT.'
+          ? 'Áp dụng Mức 3 (trễ > 5 ngày): PM báo cáo trực tiếp BGĐ/GĐTC trong 24h để can thiệp nguồn lực cấp Công ty, duyệt Recovery Plan và làm việc với CĐT.'
           : delay >= 3
-            ? 'Áp dụng Cảnh báo Mức 2 (trễ 3–5 ngày): PM phát hành Thông báo cảnh báo tiến độ, họp khẩn các bộ phận trong 24h và lập Recovery Plan hoàn chỉnh trong 48h; PC theo dõi hằng ngày.'
-            : 'Áp dụng Cảnh báo Mức 1 (trễ 1–2 ngày): SM/FM tự điều phối tăng ca, bổ sung nhân sự trong quyền hạn và bù xong tiến độ ngay trong tuần.',
-        `Nếu có yếu tố chậm trễ từ CĐT/TVGS/nhà thầu khác: tập hợp bằng chứng ảnh/email và gửi văn bản thông báo CĐT trong vòng 03 ngày để bảo lưu quyền gia hạn EOT (BM-QLDA-11); chỉ Re-baseline (Rev.01+) khi được phê duyệt chính thức.`,
+            ? 'Áp dụng Mức 2 (trễ 3–5 ngày): PM phát hành cảnh báo tiến độ, họp khẩn trong 24h và lập Recovery Plan hoàn chỉnh trong 48h; PC theo dõi hằng ngày.'
+            : 'Áp dụng Mức 1 (trễ 1–2 ngày): SM/FM tự điều phối tăng ca, bổ sung nhân sự trong quyền hạn và bù xong trong tuần.',
+        'Nếu chậm không do Alliance: gửi văn bản thông báo CĐT trong 03 ngày kèm bằng chứng để bảo lưu EOT (BM-QLDA-11); chỉ Re-baseline (Rev.01+) khi có phê duyệt chính thức.',
       ],
       assignee: escLevel.owner,
       target_date: dateOffset(delay >= 3 ? 2 : 1),
-      expected_impact: `Thực hiện đúng thang cảnh báo ${escLevel.level} của QT-QLDA-01, kéo SPI về mục tiêu ≥ 0,95.`,
+      expected_impact: `Xử lý đúng thang cảnh báo ${escLevel.level} của QT-QLDA-01, kéo SPI về ≥ 0,95.`,
       priority: 'P1',
-    },
-  ];
+    };
+  }
+
+  return [ptcPrimaryPlan, fidicPlan, pmpPlan];
 }
 
 /**
@@ -949,16 +1067,20 @@ async function generatePlansForAlert(db, alertId) {
 
   if (getSetting(db, 'gemini_api_key')) {
     try {
-      const systemPrompt = `Bạn là Phó Phòng Thi công / Giám đốc Dự án của Công ty TNHH Xây Dựng và Nội Thất Cao Cấp Alliance.
-BẮT BUỘC đề xuất 2 phương án xử lý KHẢ THI, CỤ THỂ bằng tiếng Việt TUÂN THỦ CHẶT CHẼ Quy trình Phòng Thi công (PTC) của Alliance được cung cấp trong trường "alliance_ptc_procedures" (trích dẫn đúng mã quy trình QT-QLDA-01, TC/QT-01, BCH-PHĐ-P.KSCP/QT/2026, đúng mã biểu mẫu BM-01..BM-06, BM-QLDA-03..18, đúng thang cảnh báo Mức 1/2/3, đúng bộ phận chủ trì & Cc PHĐ/P.KSCP/PVT/P.GĐTC/GĐTC, đúng thời hạn 24h/48h/72h/03 ngày).
+      const systemPrompt = `Bạn là Phó Phòng Thi công / Chuyên gia Quản lý Hợp đồng FIDIC & PMP (PMI PMBOK®) của Công ty TNHH Xây Dựng và Nội Thất Cao Cấp Alliance.
+BẮT BUỘC đề xuất đúng 3 phương án xử lý KHẢ THI, CỤ THỂ bằng tiếng Việt tương ứng 3 trụ cột trong "alliance_ptc_procedures":
+- Phương án 1 (P1): Chuẩn Quy trình nội bộ PTC Alliance (trích rõ [Quy trình PTC · QT-QLDA-01 / TC/QT-01 / BCH-PHĐ-P.KSCP/QT/2026], đúng biểu mẫu BM-01..06, BM-QLDA-03..18, đúng thang Mức 1/2/3 & RACI).
+- Phương án 2 (P1/P2): Chuẩn Quản lý Hợp đồng FIDIC (trích rõ [FIDIC Sub-Clause ...]: bảo lưu EOT & Notice of Claim 28 ngày / Time-Bar, Contemporary Records, TIA, Notice to Correct 15.1, Back-charge 2.5, Variation 13.1–13.3, VE 13.2, Vesting Certificate 14.5, Taking-Over 10.1...).
+- Phương án 3 (P2): Chuẩn Quản lý Dự án PMP / PMBOK® (trích rõ [PMP / PMBOK®]: Crashing vs Fast-Tracking trên đường găng CPM, EVM SPI/CPI, Make-or-Buy Analysis, Integrated Change Control, 5 Whys / Pareto 80-20, Cost of Quality, Risk Register).
+
 Trả về DUY NHẤT JSON theo schema:
 {
   "action_plans": [
     {
-      "title": "string (ghi rõ [Mã Quy trình PTC] ở đầu tiêu đề)",
+      "title": "string (bắt đầu bằng [Quy trình PTC ...], [FIDIC ...], hoặc [PMP / PMBOK®])",
       "strategy_type": "Khắc phục tức thời"|"Điều chỉnh nguồn lực"|"Leo thang lãnh đạo"|"Phòng ngừa tái diễn",
-      "steps": ["bước 1 nêu rõ biểu mẫu & bộ phận", "bước 2", "bước 3"],
-      "assignee": "string (đúng vai trò RACI Alliance: PM/SM/PC/FM/PVT/P.KSCP/PHĐ/GĐTC)",
+      "steps": ["bước 1 cụ thể", "bước 2 cụ thể", "bước 3 cụ thể"],
+      "assignee": "string (vai trò RACI Alliance: PM/SM/PC/FM/PVT/P.KSCP/PHĐ/GĐTC)",
       "target_days_from_now": number,
       "expected_impact": "string",
       "priority": "P1"|"P2"|"P3"

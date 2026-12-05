@@ -444,12 +444,16 @@ test('PATCH /api/alerts/:id edits all fields and DELETE /api/alerts?status=resol
   assert.equal(finalAlerts.find((a) => a.id === id2), undefined);
 });
 
-test('GET /api/knowledge/ptc and AI action plans strictly follow Alliance PTC procedures (QT-QLDA-01 & QT-2026)', async () => {
+test('GET /api/knowledge/ptc and AI action plans cover Alliance PTC, FIDIC contract management & PMP/PMBOK standards', async () => {
   const kbRes = await api('/api/knowledge/ptc');
   assert.equal(kbRes.status, 200);
   assert.equal(kbRes.json.items.length, 6);
+  assert.ok(
+    kbRes.json.items.every((item) => Array.isArray(item.fidic_clauses) && item.fidic_clauses.length > 0 && Array.isArray(item.pmp_standards) && item.pmp_standards.length > 0),
+    'Expected FIDIC clauses and PMP standards for all 6 categories'
+  );
 
-  // Create a subcontractor delay issue and generate on-demand PTC plans
+  // Create a subcontractor delay issue and generate on-demand PTC + FIDIC + PMP plans
   const createRes = await api('/api/chat/send', {
     method: 'POST',
     body: JSON.stringify({
@@ -459,6 +463,20 @@ test('GET /api/knowledge/ptc and AI action plans strictly follow Alliance PTC pr
   const alertId = createRes.json.message.actions[0].alert_id;
   const planRes = await api(`/api/alerts/${alertId}/generate-plans`, { method: 'POST', body: '{}' });
   assert.equal(planRes.status, 200);
+  assert.ok(planRes.json.plans.length >= 3, 'Expected at least 3 proposals (PTC, FIDIC, PMP)');
   const allText = JSON.stringify(planRes.json.plans);
   assert.ok(/QT-QLDA-01|QT\/2026|BM-01|BM-02|BM-06/i.test(allText), 'Expected official Alliance PTC procedure & form codes in generated plans');
+  assert.ok(/FIDIC|Sub-Clause/i.test(allText), 'Expected FIDIC contract clauses in generated plans');
+  assert.ok(/PMP|PMBOK/i.test(allText), 'Expected PMP/PMBOK project management techniques in generated plans');
+
+  // Ask Chat AI about FIDIC & PMP for schedule delay
+  const qaRes = await api('/api/chat/send', {
+    method: 'POST',
+    body: JSON.stringify({
+      message: 'Theo FIDIC và PMP xử lý chậm tiến độ thế nào?',
+    }),
+  });
+  assert.equal(qaRes.status, 200);
+  assert.ok(/FIDIC|Sub-Clause/i.test(qaRes.json.message.content), 'Expected Chat AI reply to cite FIDIC');
+  assert.ok(/PMP|PMBOK/i.test(qaRes.json.message.content), 'Expected Chat AI reply to cite PMP/PMBOK');
 });
